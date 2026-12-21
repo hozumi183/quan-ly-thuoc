@@ -1,0 +1,177 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+  // Khi chuyển sang PostgreSQL: đổi provider = "postgresql" và cập nhật DATABASE_URL
+}
+
+/// 1. Danh mục thuốc (MVP dùng 1 đơn vị tính chuẩn; sẵn sàng mở rộng đa đơn vị qua MedicineUnit)
+model Medicine {
+  id               String   @id @default(cuid())
+  code             String   @unique // Mã thuốc (VD: TH0001)
+  name             String   // Tên thuốc
+  activeIngredient String   // Hoạt chất (VD: Paracetamol 500mg)
+  unit             String   // Đơn vị tính chuẩn (base unit): "Hộp", "Vỉ", "Viên", "Chai"...
+  importPrice      Int      // Giá nhập tham khảo theo đơn vị chuẩn (VNĐ)
+  sellPrice        Int      // Giá bán niêm yết theo đơn vị chuẩn (VNĐ)
+  minStock         Int      @default(10) // Ngưỡng cảnh báo tồn kho tối thiểu
+  isActive         Boolean  @default(true) // Xóa mềm để bảo toàn lịch sử
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  units            MedicineUnit[]
+  batches          MedicineBatch[]
+  importItems      ImportItem[]
+  saleItems        SaleItem[]
+  stockLogs        StockTransaction[]
+
+  @@index([name])
+  @@index([isActive])
+}
+
+/// 1b. Đơn vị quy đổi mở rộng (dự phòng cho giai đoạn mở rộng đa đơn vị tính: Hộp -> Vỉ -> Viên)
+model MedicineUnit {
+  id               String   @id @default(cuid())
+  medicineId       String
+  unitName         String   // Tên đơn vị quy đổi (VD: "Hộp", "Vỉ")
+  conversionFactor Int      // Số đơn vị chuẩn trong 1 đơn vị này (VD: 1 Hộp = 100 Viên)
+  sellPrice        Int?     // Giá bán riêng cho đơn vị quy đổi (nếu khác giá chuẩn * hệ số)
+  isDefaultImport  Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  medicine         Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+
+  @@unique([medicineId, unitName])
+}
+
+/// 2. Nhà cung cấp
+model Supplier {
+  id             String          @id @default(cuid())
+  name           String          @unique
+  phone          String?
+  address        String?
+  note           String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  importReceipts ImportReceipt[]
+}
+
+/// 3. Lô thuốc & Tồn kho thực tế (Bảng lõi cho nguyên tắc FEFO)
+model MedicineBatch {
+  id           String   @id @default(cuid())
+  medicineId   String
+  batchNumber  String   // Số lô (Bắt buộc)
+  expiryDate   DateTime // Hạn sử dụng (Bắt buộc)
+  initialQty   Int      // Tổng SL đã nhập vào lô (theo đơn vị chuẩn)
+  remainingQty Int      // SL còn tồn thực tế (luôn >= 0)
+  importPrice  Int      // Giá nhập thực tế của lô này (VNĐ)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  medicine     Medicine           @relation(fields: [medicineId], references: [id])
+  importItems  ImportItem[]
+  saleItems    SaleItem[]
+  stockLogs    StockTransaction[]
+
+  // Nếu nhập thêm cùng thuốc, cùng số lô và cùng HSD thì tự động cộng dồn vào lô này
+  @@unique([medicineId, batchNumber, expiryDate])
+  // Tối ưu truy vấn FEFO (sắp xếp theo hạn sử dụng tăng dần)
+  @@index([medicineId, expiryDate])
+  @@index([expiryDate])
+}
+
+/// 4. Phiếu nhập kho
+model ImportReceipt {
+  id           String       @id @default(cuid())
+  code         String       @unique // Mã phiếu nhập (VD: PN-20261221-001)
+  supplierId   String?
+  supplierName String       // Lưu snapshot tên NCC hiển thị nhanh kể cả khi nhập tự do
+  importDate   DateTime     @default(now())
+  totalAmount  Int          // Tổng tiền phiếu nhập (VNĐ)
+  note         String?
+  createdById  String?      // Dự phòng cho phân quyền người dùng sau này
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  supplier     Supplier?    @relation(fields: [supplierId], references: [id])
+  items        ImportItem[]
+
+  @@index([importDate])
+}
+
+/// 5. Chi tiết phiếu nhập kho
+model ImportItem {
+  id          String        @id @default(cuid())
+  receiptId   String
+  medicineId  String
+  batchId     String
+  batchNumber String
+  expiryDate  DateTime
+  quantity    Int
+  unitPrice   Int           // Giá nhập tại thời điểm lập phiếu
+  subtotal    Int           // quantity * unitPrice
+
+  receipt     ImportReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  medicine    Medicine      @relation(fields: [medicineId], references: [id])
+  batch       MedicineBatch @relation(fields: [batchId], references: [id])
+}
+
+/// 6. Hóa đơn bán lẻ / Phiếu xuất kho (POS)
+model SaleInvoice {
+  id           String     @id @default(cuid())
+  code         String     @unique // Mã hóa đơn (VD: HD-20261221-001)
+  customerName String     @default("Khách lẻ")
+  saleDate     DateTime   @default(now())
+  totalAmount  Int        // Tổng doanh thu hóa đơn (VNĐ)
+  note         String?
+  createdById  String?    // Dự phòng cho phân quyền người dùng sau này
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  items        SaleItem[]
+
+  @@index([saleDate])
+}
+
+/// 7. Chi tiết hóa đơn bán (truy vết chính xác từng lô đã xuất theo FEFO)
+model SaleItem {
+  id         String        @id @default(cuid())
+  invoiceId  String
+  medicineId String
+  batchId    String
+  quantity   Int           // SL trừ từ lô này
+  unitPrice  Int           // Giá bán tại thời điểm xuất
+  subtotal   Int           // quantity * unitPrice
+
+  invoice    SaleInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  medicine   Medicine      @relation(fields: [medicineId], references: [id])
+  batch      MedicineBatch @relation(fields: [batchId], references: [id])
+}
+
+/// 8. Nhật ký biến động kho (Sổ cái thống nhất cho tra cứu & xuất CSV/Excel)
+model StockTransaction {
+  id             String        @id @default(cuid())
+  type           String        // "IMPORT" | "EXPORT"
+  referenceCode  String        // Mã phiếu nhập (PN-...) hoặc Mã hóa đơn (HD-...)
+  medicineId     String
+  batchId        String
+  quantityChange Int           // Dương (+qty) khi nhập, Âm (-qty) khi xuất
+  unitPrice      Int
+  totalAmount    Int
+  balanceAfter   Int           // Tổng tồn kho khả dụng của thuốc sau giao dịch
+  note           String?
+  createdById    String?       // Dự phòng cho phân quyền người dùng sau này
+  createdAt      DateTime      @default(now())
+
+  medicine       Medicine      @relation(fields: [medicineId], references: [id])
+  batch          MedicineBatch @relation(fields: [batchId], references: [id])
+
+  @@index([createdAt])
+  @@index([type, createdAt])
+  @@index([medicineId, createdAt])
+}

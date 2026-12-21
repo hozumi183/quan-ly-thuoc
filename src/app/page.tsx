@@ -1,69 +1,172 @@
-import Image from "next/image";
+import Link from "next/link";
+import { prisma } from "@/lib/prisma";
+import { formatVND } from "@/lib/utils";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Pill,
+  AlertTriangle,
+  Clock,
+  TrendingUp,
+  ArrowRight,
+} from "lucide-react";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function DashboardPage() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const in60Days = new Date(today);
+  in60Days.setDate(in60Days.getDate() + 60);
+
+  const [medicines, expiringBatchesCount, todaySales] = await Promise.all([
+    prisma.medicine.findMany({
+      where: { isActive: true },
+      include: {
+        batches: {
+          where: {
+            remainingQty: { gt: 0 },
+            expiryDate: { gte: today },
+          },
+        },
+      },
+    }),
+    prisma.medicineBatch.count({
+      where: {
+        remainingQty: { gt: 0 },
+        expiryDate: { gte: today, lte: in60Days },
+      },
+    }),
+    prisma.saleInvoice.aggregate({
+      where: { saleDate: { gte: today } },
+      _sum: { totalAmount: true },
+      _count: { id: true },
+    }),
+  ]);
+
+  const lowStockCount = medicines.filter((m) => {
+    const validStock = m.batches.reduce((sum, b) => sum + b.remainingQty, 0);
+    return validStock < m.minStock;
+  }).length;
+
+  const todayRevenue = todaySales._sum.totalAmount ?? 0;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+    <div className="space-y-6">
+      {/* KPI Overview */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Tổng mặt hàng thuốc
+            </CardTitle>
+            <Pill className="h-4 w-4 text-primary" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{medicines.length}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Đang kinh doanh trong danh mục
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Doanh thu hôm nay
+            </CardTitle>
+            <TrendingUp className="h-4 w-4 text-emerald-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{formatVND(todayRevenue)}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {todaySales._count.id} hóa đơn bán lẻ
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Thuốc sắp hết hàng
+            </CardTitle>
+            <AlertTriangle className="h-4 w-4 text-amber-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-amber-700">
+              {lowStockCount}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Dưới ngưỡng tồn tối thiểu
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Lô sắp hết hạn (60 ngày)
+            </CardTitle>
+            <Clock className="h-4 w-4 text-red-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-red-600">
+              {expiringBatchesCount}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Cần ưu tiên xuất bán (FEFO)
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Stage 1 status banner */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <CardTitle className="text-base">
+                Hạ tầng Giai đoạn 1 đã sẵn sàng
+              </CardTitle>
+              <CardDescription>
+                Cơ sở dữ liệu SQLite + Prisma ORM đã khởi tạo cùng dữ liệu mẫu
+                thực tế. Các biểu đồ và bảng cảnh báo chi tiết sẽ hoàn thiện ở
+                Giai đoạn 5.
+              </CardDescription>
+            </div>
+            <Badge variant="success">Database kết nối thành công</Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-3">
+          <Link href="/medicines">
+            <Button variant="outline" size="sm">
+              Danh mục thuốc <ArrowRight className="h-4 w-4" />
+            </Button>
+          </Link>
+          <Link href="/imports">
+            <Button variant="outline" size="sm">
+              Nhập kho <ArrowRight className="h-4 w-4" />
+            </Button>
+          </Link>
+          <Link href="/pos">
+            <Button variant="outline" size="sm">
+              Bán hàng (POS) <ArrowRight className="h-4 w-4" />
+            </Button>
+          </Link>
+          <Link href="/transactions">
+            <Button variant="outline" size="sm">
+              Lịch sử giao dịch <ArrowRight className="h-4 w-4" />
+            </Button>
+          </Link>
+        </CardContent>
+      </Card>
     </div>
   );
 }
