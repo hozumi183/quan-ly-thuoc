@@ -1,0 +1,177 @@
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word"
+      xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+  <meta charset="utf-8" />
+  <title>Hướng dẫn sử dụng PharmaStock</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 2cm;
+    }
+    body {
+      font-family: "Calibri", "Segoe UI", Arial, sans-serif;
+      font-size: 11pt;
+      line-height: 1.5;
+      color: #1f2937;
+    }
+    .header-box {
+      border-bottom: 3px solid #0f766e;
+      padding-bottom: 10px;
+      margin-bottom: 18px;
+    }
+    h1 {
+      color: #0f766e;
+      font-size: 19pt;
+      margin: 0 0 4px 0;
+    }
+    .subtitle {
+      color: #4b5563;
+      font-size: 10.5pt;
+      margin: 0;
+    }
+    h2 {
+      color: #0f766e;
+      font-size: 13.5pt;
+      margin-top: 18px;
+      margin-bottom: 8px;
+      border-left: 4px solid #0f766e;
+      padding-left: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      margin-bottom: 14px;
+    }
+    th {
+      background-color: #0f766e;
+      color: #ffffff;
+      text-align: left;
+      padding: 8px 10px;
+      border: 1px solid #0f766e;
+      font-size: 10.5pt;
+    }
+    td {
+      padding: 8px 10px;
+      border: 1px solid #d1d5db;
+      vertical-align: top;
+      font-size: 10.5pt;
+    }
+    tr:nth-child(even) td {
+      background-color: #f9fafb;
+    }
+    ol, ul {
+      margin-top: 6px;
+      margin-bottom: 10px;
+      padding-left: 22px;
+    }
+    li {
+      margin-bottom: 6px;
+    }
+    .tip-box {
+      background-color: #f0fdfa;
+      border: 1px solid #99f6e4;
+      padding: 10px 14px;
+      margin-top: 14px;
+      font-size: 10.5pt;
+    }
+    .badge {
+      font-weight: bold;
+      color: #0f766e;
+    }
+  </style>
+</head>
+<body>
+  <div class="header-box">
+    <h1>HƯỚNG DẪN SỬ DỤNG &amp; TRẢI NGHIỆM NHANH — PHARMASTOCK</h1>
+    <p class="subtitle">
+      Hệ thống Quản lý Kho Thuốc theo <b>Số lô</b> và <b>Hạn sử dụng</b> — tự động xuất kho theo nguyên tắc <b>FEFO</b> (hết hạn trước xuất trước) và chặn bán thuốc đã quá hạn.
+    </p>
+  </div>
+
+  <h2>1. Giới thiệu nhanh 5 màn hình chính</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 24%;">Màn hình</th>
+        <th style="width: 76%;">Chức năng &amp; Cách thao tác</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><b>1. Tổng quan (Dashboard)</b></td>
+        <td>
+          Xem tổng số mặt hàng, doanh thu hôm nay / tháng này và biểu đồ nhập – bán 7 ngày gần nhất.<br />
+          Theo dõi 2 bảng cảnh báo: <b>Thuốc sắp hết hàng</b> và <b>Lô thuốc sắp hết hạn</b> (chuyển tab lọc nhanh: <i>≤ 30 ngày</i>, <i>≤ 60 ngày</i>, <i>Quá hạn</i>).
+        </td>
+      </tr>
+      <tr>
+        <td><b>2. Danh mục thuốc</b></td>
+        <td>
+          Tìm kiếm thuốc theo mã, tên hoặc hoạt chất; lọc theo trạng thái (<i>Đủ hàng / Sắp hết / Hết hàng</i>).<br />
+          Hiển thị trực tiếp <b>Tồn khả dụng</b> (chỉ tính lô còn hạn) và <b>Hạn sử dụng gần nhất</b> (tô cam/đỏ nếu sắp hết hạn).<br />
+          Bấm nút <b>Lô</b> để xem chi tiết từng lô riêng lẻ; bấm <b>Thêm thuốc mới</b>, <b>Sửa</b> hoặc <b>Xóa</b> (xóa mềm để không làm mất lịch sử giao dịch cũ).
+        </td>
+      </tr>
+      <tr>
+        <td><b>3. Nhập kho</b></td>
+        <td>
+          Chọn hoặc nhập mới <b>Nhà cung cấp</b>, chọn ngày nhập và thêm 1 hoặc nhiều dòng thuốc trên cùng 1 phiếu.<br />
+          Bắt buộc nhập <b>Số lô</b> và <b>Hạn sử dụng</b>. Khi bấm <b>Lưu phiếu nhập</b>, hệ thống tự cộng dồn tồn kho (nhập trùng thuốc + số lô + HSD sẽ tự gộp vào cùng lô).
+        </td>
+      </tr>
+      <tr>
+        <td><b>4. Bán hàng (POS)</b></td>
+        <td>
+          Tìm thuốc ở cột trái và bấm <b>Thêm</b> vào giỏ hàng bên phải.<br />
+          Dưới mỗi dòng trong giỏ hiển thị sẵn <b>Dự kiến FEFO</b> (cho biết sẽ tự trừ từ lô nào trước).<br />
+          Hệ thống tự động <b>chặn bán nếu vượt quá tồn khả dụng</b> và bỏ qua lô đã hết hạn. Bấm <b>Thanh toán &amp; Xuất kho (FEFO)</b> để xuất và in hóa đơn.
+        </td>
+      </tr>
+      <tr>
+        <td><b>5. Lịch sử giao dịch</b></td>
+        <td>
+          Tra cứu toàn bộ lịch sử Nhập / Xuất theo từ khóa (tên thuốc, mã phiếu, số lô), loại phiếu và khoảng ngày (<i>Từ ngày – Đến ngày</i>).<br />
+          Hỗ trợ xuất báo cáo đồng bộ theo bộ lọc đang chọn:<br />
+          • <b>Xuất CSV Nhập kho</b> &amp; <b>Xuất CSV Xuất bán</b> (tách riêng, UTF-8 không lỗi font tiếng Việt).<br />
+          • <b>Xuất Excel (.xlsx)</b> gồm 2 sheet riêng biệt (<i>Xuat ban</i> và <i>Nhap kho</i>) kèm dòng <b>Tổng cộng</b>.
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>2. Kịch bản dùng thử nhanh (3 phút)</h2>
+  <p>Quý khách có thể thực hiện lần lượt 5 bước sau để kiểm tra trọn vẹn các tính năng cốt lõi:</p>
+  <ol>
+    <li>
+      <b>Kiểm tra cảnh báo ban đầu:</b> Mở trang <b>Tổng quan</b> để xem danh sách thuốc dưới ngưỡng tồn tối thiểu và các lô sắp hết hạn trong 30–60 ngày tới.
+    </li>
+    <li>
+      <b>Thêm thuốc mới:</b> Vào <b>Danh mục thuốc</b> → bấm <b>Thêm thuốc mới</b> (ví dụ: <i>Panadol Extra 500mg</i>, đơn vị <i>Hộp</i>, ngưỡng tối thiểu <code>15</code>).
+    </li>
+    <li>
+      <b>Nhập kho 2 lô khác hạn sử dụng:</b> Vào <b>Nhập kho</b> → tạo 1 phiếu nhập gồm 2 dòng cho thuốc vừa tạo:
+      <ul>
+        <li><b>Lô 1:</b> số lượng <code>10</code> hộp, hạn sử dụng khoảng <b>30 ngày tới</b>.</li>
+        <li><b>Lô 2:</b> số lượng <code>20</code> hộp, hạn sử dụng khoảng <b>1 năm tới</b>.</li>
+      </ul>
+      Lưu phiếu xong, quay lại <b>Danh mục thuốc</b> sẽ thấy tồn khả dụng tăng lên <code>30</code> và hiển thị đúng hạn sử dụng gần nhất (Lô 1).
+    </li>
+    <li>
+      <b>Kiểm tra xuất FEFO &amp; chặn vượt tồn:</b> Vào <b>Bán hàng (POS)</b>:
+      <ul>
+        <li>Chọn bán <code>15</code> hộp thuốc trên → quan sát hệ thống tự tách trừ hết <code>10</code> hộp của Lô 1 rồi mới trừ <code>5</code> hộp của Lô 2.</li>
+        <li>Thử tạo hóa đơn mới và nhập số lượng vượt quá <code>15</code> hộp còn lại → hệ thống tự động chặn và thông báo vượt tồn kho.</li>
+      </ul>
+    </li>
+    <li>
+      <b>Tra cứu &amp; Xuất báo cáo Excel / CSV:</b> Vào <b>Lịch sử giao dịch</b>, nhập tên thuốc vừa tạo để lọc và bấm <b>Xuất Excel (.xlsx)</b> để mở kiểm tra 2 sheet <i>Xuat ban</i> và <i>Nhap kho</i>.
+    </li>
+  </ol>
+
+  <div class="tip-box">
+    <span class="badge">Lưu ý:</span> Toàn bộ số liệu tồn kho, hạn sử dụng và báo cáo được cập nhật tức thì ngay sau mỗi phiếu nhập hoặc hóa đơn bán lẻ. Các lô thuốc đã quá hạn sử dụng được hiển thị trong mục cảnh báo để xử lý và sẽ tự động bị chặn không cho xuất bán tại quầy POS.
+  </div>
+</body>
+</html>
