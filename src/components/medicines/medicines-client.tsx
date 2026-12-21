@@ -14,7 +14,7 @@ import type {
   MedicineWithStockDTO,
   StockStatus,
 } from "@/lib/validations/medicine";
-import { formatVND } from "@/lib/utils";
+import { formatDate, formatVND } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -260,6 +260,7 @@ export function MedicinesClient({
                 <TableHead className="text-right">Giá nhập</TableHead>
                 <TableHead className="text-right">Giá bán</TableHead>
                 <TableHead className="text-right">Tồn khả dụng</TableHead>
+                <TableHead>Hạn sử dụng</TableHead>
                 <TableHead>Trạng thái</TableHead>
                 <TableHead className="text-right">Thao tác</TableHead>
               </TableRow>
@@ -268,7 +269,7 @@ export function MedicinesClient({
               {filteredMedicines.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={8}
+                    colSpan={9}
                     className="h-28 text-center text-muted-foreground"
                   >
                     {loading
@@ -307,6 +308,40 @@ export function MedicinesClient({
                       {med.expiredStock > 0 && (
                         <div className="text-[11px] text-red-600">
                           +{med.expiredStock} hết hạn
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {!med.nearestExpiryDate ? (
+                        <span className="text-muted-foreground">—</span>
+                      ) : (
+                        <div className="space-y-0.5">
+                          <div
+                            className={`text-xs font-medium ${
+                              med.nearestDaysUntilExpiry !== null &&
+                              med.nearestDaysUntilExpiry <= 30
+                                ? "text-red-600"
+                                : med.nearestDaysUntilExpiry !== null &&
+                                    med.nearestDaysUntilExpiry <= 60
+                                  ? "text-amber-700"
+                                  : "text-foreground"
+                            }`}
+                          >
+                            {formatDate(med.nearestExpiryDate)}
+                          </div>
+                          {med.nearestDaysUntilExpiry !== null &&
+                            med.nearestDaysUntilExpiry <= 60 && (
+                              <Badge
+                                variant={
+                                  med.nearestDaysUntilExpiry <= 30
+                                    ? "destructive"
+                                    : "warning"
+                                }
+                                className="text-[10px] px-1.5 py-0"
+                              >
+                                Còn {med.nearestDaysUntilExpiry} ngày
+                              </Badge>
+                            )}
                         </div>
                       )}
                     </TableCell>

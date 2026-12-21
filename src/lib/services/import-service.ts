@@ -26,6 +26,43 @@ function normalizeDateOnly(dateInput: string): Date {
   return d;
 }
 
+function resolveImportDateTime(dateInput?: string): Date {
+  const now = new Date();
+  if (!dateInput || !dateInput.trim()) {
+    return now;
+  }
+
+  const parts = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateInput.trim());
+  if (parts) {
+    const year = Number(parts[1]);
+    const month = Number(parts[2]) - 1;
+    const day = Number(parts[3]);
+
+    // Nếu ngày chọn là hôm nay -> dùng trực tiếp new Date() (đủ giờ:phút:giây thực tế)
+    if (
+      year === now.getFullYear() &&
+      month === now.getMonth() &&
+      day === now.getDate()
+    ) {
+      return now;
+    }
+
+    // Nếu chọn ngày khác -> giữ nguyên ngày đó nhưng ghép thêm giờ:phút:giây hiện tại
+    return new Date(
+      year,
+      month,
+      day,
+      now.getHours(),
+      now.getMinutes(),
+      now.getSeconds(),
+      now.getMilliseconds()
+    );
+  }
+
+  const parsed = new Date(dateInput);
+  return Number.isNaN(parsed.getTime()) ? now : parsed;
+}
+
 function formatDateKey(d: Date): string {
   const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, "0");
@@ -35,9 +72,7 @@ function formatDateKey(d: Date): string {
 
 export async function createImportReceipt(input: CreateImportReceiptInput) {
   const today = getStartOfToday();
-  const importDate = input.importDate
-    ? normalizeDateOnly(input.importDate)
-    : new Date();
+  const importDate = resolveImportDateTime(input.importDate);
   const dateKey = formatDateKey(importDate);
   const codePrefix = `PN-${dateKey}-`;
 

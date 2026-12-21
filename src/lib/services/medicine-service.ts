@@ -53,6 +53,8 @@ export async function getMedicinesWithStock(params?: {
   const mapped: MedicineWithStockDTO[] = rawMedicines.map((med) => {
     let validStock = 0;
     let expiredStock = 0;
+    let nearestExpiryDate: string | null = null;
+    let nearestDaysUntilExpiry: number | null = null;
 
     const batches: MedicineBatchDTO[] = med.batches.map((b) => {
       const daysUntilExpiry = getDaysBetween(today, b.expiryDate);
@@ -64,6 +66,10 @@ export async function getMedicinesWithStock(params?: {
           expiredStock += b.remainingQty;
         } else {
           validStock += b.remainingQty;
+          if (nearestExpiryDate === null) {
+            nearestExpiryDate = b.expiryDate.toISOString();
+            nearestDaysUntilExpiry = daysUntilExpiry;
+          }
         }
       }
 
@@ -98,6 +104,8 @@ export async function getMedicinesWithStock(params?: {
       minStock: med.minStock,
       validStock,
       expiredStock,
+      nearestExpiryDate,
+      nearestDaysUntilExpiry,
       stockStatus,
       batches,
       createdAt: med.createdAt.toISOString(),

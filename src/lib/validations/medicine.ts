@@ -74,6 +74,8 @@ export interface MedicineWithStockDTO {
   minStock: number;
   validStock: number;
   expiredStock: number;
+  nearestExpiryDate: string | null;
+  nearestDaysUntilExpiry: number | null;
   stockStatus: StockStatus;
   batches: MedicineBatchDTO[];
   createdAt: string;
