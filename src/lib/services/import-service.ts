@@ -1,0 +1,252 @@
+import { prisma } from "@/lib/prisma";
+import { getStartOfToday } from "@/lib/services/medicine-service";
+import type {
+  CreateImportReceiptInput,
+  ImportReceiptDTO,
+  MedicineOptionDTO,
+  SupplierDTO,
+} from "@/lib/validations/import";
+
+function normalizeDateOnly(dateInput: string): Date {
+  // Hỗ trợ YYYY-MM-DD hoặc ISO string, chuẩn hóa về 00:00:00 local time
+  const parts = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateInput.trim());
+  if (parts) {
+    return new Date(
+      Number(parts[1]),
+      Number(parts[2]) - 1,
+      Number(parts[3]),
+      0,
+      0,
+      0,
+      0
+    );
+  }
+  const d = new Date(dateInput);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function formatDateKey(d: Date): string {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}${mm}${dd}`;
+}
+
+export async function createImportReceipt(input: CreateImportReceiptInput) {
+  const today = getStartOfToday();
+  const importDate = input.importDate
+    ? normalizeDateOnly(input.importDate)
+    : new Date();
+  const dateKey = formatDateKey(importDate);
+  const codePrefix = `PN-${dateKey}-`;
+
+  return prisma.$transaction(async (tx) => {
+    // 1. Xử lý Nhà cung cấp (tìm theo ID hoặc tên; tự tạo mới nếu chưa có)
+    let supplierId: string | null = input.supplierId || null;
+    let supplierName = input.supplierName.trim();
+
+    if (supplierId) {
+      const found = await tx.supplier.findUnique({ where: { id: supplierId } });
+      if (found) {
+        supplierName = found.name;
+      } else {
+        supplierId = null;
+      }
+    }
+
+    if (!supplierId) {
+      const existingByName = await tx.supplier.findUnique({
+        where: { name: supplierName },
+      });
+      if (existingByName) {
+        supplierId = existingByName.id;
+      } else {
+        const createdSupplier = await tx.supplier.create({
+          data: { name: supplierName },
+        });
+        supplierId = createdSupplier.id;
+      }
+    }
+
+    // 2. Kiểm tra toàn bộ mã thuốc tồn tại và đang hoạt động
+    const uniqueMedicineIds = Array.from(
+      new Set(input.items.map((item) => item.medicineId))
+    );
+    const medicines = await tx.medicine.findMany({
+      where: { id: { in: uniqueMedicineIds }, isActive: true },
+      select: { id: true, name: true },
+    });
+
+    if (medicines.length !== uniqueMedicineIds.length) {
+      throw new Error("Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh.");
+    }
+
+    // 3. Sinh mã phiếu nhập tuần tự trong ngày (PN-YYYYMMDD-XXX)
+    const existingCodes = await tx.importReceipt.findMany({
+      where: { code: { startsWith: codePrefix } },
+      select: { code: true },
+      orderBy: { code: "desc" },
+      take: 1,
+    });
+
+    let nextSeq = 1;
+    if (existingCodes.length > 0) {
+      const tail = existingCodes[0].code.slice(codePrefix.length);
+      const parsed = Number.parseInt(tail, 10);
+      if (!Number.isNaN(parsed)) nextSeq = parsed + 1;
+    }
+    const receiptCode = `${codePrefix}${String(nextSeq).padStart(3, "0")}`;
+
+    const totalAmount = input.items.reduce(
+      (sum, item) => sum + item.quantity * item.unitPrice,
+      0
+    );
+
+    // 4. Tạo Phiếu nhập kho
+    const receipt = await tx.importReceipt.create({
+      data: {
+        code: receiptCode,
+        supplierId,
+        supplierName,
+        importDate,
+        totalAmount,
+        note: input.note?.trim() || null,
+      },
+    });
+
+    // 5. Cộng dồn tồn kho vào MedicineBatch, tạo ImportItem và ghi StockTransaction
+    for (const item of input.items) {
+      const expiryDate = normalizeDateOnly(item.expiryDate);
+      const subtotal = item.quantity * item.unitPrice;
+
+      const batch = await tx.medicineBatch.upsert({
+        where: {
+          medicineId_batchNumber_expiryDate: {
+            medicineId: item.medicineId,
+            batchNumber: item.batchNumber,
+            expiryDate,
+          },
+        },
+        update: {
+          initialQty: { increment: item.quantity },
+          remainingQty: { increment: item.quantity },
+          importPrice: item.unitPrice,
+        },
+        create: {
+          medicineId: item.medicineId,
+          batchNumber: item.batchNumber,
+          expiryDate,
+          initialQty: item.quantity,
+          remainingQty: item.quantity,
+          importPrice: item.unitPrice,
+        },
+      });
+
+      await tx.importItem.create({
+        data: {
+          receiptId: receipt.id,
+          medicineId: item.medicineId,
+          batchId: batch.id,
+          batchNumber: item.batchNumber,
+          expiryDate,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          subtotal,
+        },
+      });
+
+      // Tính tổng tồn kho khả dụng (chưa hết hạn) của thuốc này sau khi nhập
+      const validStockAgg = await tx.medicineBatch.aggregate({
+        where: {
+          medicineId: item.medicineId,
+          remainingQty: { gt: 0 },
+          expiryDate: { gte: today },
+        },
+        _sum: { remainingQty: true },
+      });
+
+      const balanceAfter = validStockAgg._sum.remainingQty ?? 0;
+
+      await tx.stockTransaction.create({
+        data: {
+          type: "IMPORT",
+          referenceCode: receipt.code,
+          medicineId: item.medicineId,
+          batchId: batch.id,
+          quantityChange: item.quantity,
+          unitPrice: item.unitPrice,
+          totalAmount: subtotal,
+          balanceAfter,
+          note: `Nhập từ ${supplierName}`,
+          createdAt: importDate,
+        },
+      });
+    }
+
+    return receipt;
+  });
+}
+
+export async function getImportPageData(): Promise<{
+  receipts: ImportReceiptDTO[];
+  suppliers: SupplierDTO[];
+  medicines: MedicineOptionDTO[];
+}> {
+  const [rawReceipts, suppliers, medicines] = await Promise.all([
+    prisma.importReceipt.findMany({
+      orderBy: [{ importDate: "desc" }, { createdAt: "desc" }],
+      take: 50,
+      include: {
+        items: {
+          include: {
+            medicine: {
+              select: { code: true, name: true, unit: true },
+            },
+          },
+        },
+      },
+    }),
+    prisma.supplier.findMany({
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, phone: true, address: true },
+    }),
+    prisma.medicine.findMany({
+      where: { isActive: true },
+      orderBy: { name: "asc" },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        activeIngredient: true,
+        unit: true,
+        importPrice: true,
+      },
+    }),
+  ]);
+
+  const receipts: ImportReceiptDTO[] = rawReceipts.map((r) => ({
+    id: r.id,
+    code: r.code,
+    supplierId: r.supplierId,
+    supplierName: r.supplierName,
+    importDate: r.importDate.toISOString(),
+    totalAmount: r.totalAmount,
+    note: r.note,
+    createdAt: r.createdAt.toISOString(),
+    items: r.items.map((item) => ({
+      id: item.id,
+      medicineId: item.medicineId,
+      medicineCode: item.medicine.code,
+      medicineName: item.medicine.name,
+      medicineUnit: item.medicine.unit,
+      batchNumber: item.batchNumber,
+      expiryDate: item.expiryDate.toISOString(),
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      subtotal: item.subtotal,
+    })),
+  }));
+
+  return { receipts, suppliers, medicines };
+}
