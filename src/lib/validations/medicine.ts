@@ -1,0 +1,81 @@
+import { z } from "zod";
+
+export const COMMON_UNITS = [
+  "Hộp",
+  "Vỉ",
+  "Viên",
+  "Chai",
+  "Lọ",
+  "Tuýp",
+  "Gói",
+  "Ống",
+] as const;
+
+export const medicineSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2, "Mã thuốc phải có ít nhất 2 ký tự")
+    .max(30, "Mã thuốc không được vượt quá 30 ký tự")
+    .transform((v) => v.toUpperCase()),
+  name: z
+    .string()
+    .trim()
+    .min(2, "Tên thuốc phải có ít nhất 2 ký tự")
+    .max(150, "Tên thuốc quá dài"),
+  activeIngredient: z
+    .string()
+    .trim()
+    .min(2, "Hoạt chất phải có ít nhất 2 ký tự")
+    .max(200, "Tên hoạt chất quá dài"),
+  unit: z
+    .string()
+    .trim()
+    .min(1, "Vui lòng nhập đơn vị tính")
+    .max(30, "Đơn vị tính quá dài"),
+  importPrice: z.coerce
+    .number()
+    .int("Giá nhập phải là số nguyên (VNĐ)")
+    .min(0, "Giá nhập không được âm"),
+  sellPrice: z.coerce
+    .number()
+    .int("Giá bán phải là số nguyên (VNĐ)")
+    .min(0, "Giá bán không được âm"),
+  minStock: z.coerce
+    .number()
+    .int("Ngưỡng tồn tối thiểu phải là số nguyên")
+    .min(0, "Ngưỡng tồn tối thiểu không được âm"),
+});
+
+export type MedicineInput = z.infer<typeof medicineSchema>;
+
+export type StockStatus = "in_stock" | "low_stock" | "out_of_stock";
+
+export interface MedicineBatchDTO {
+  id: string;
+  batchNumber: string;
+  expiryDate: string;
+  initialQty: number;
+  remainingQty: number;
+  importPrice: number;
+  isExpired: boolean;
+  isExpiringSoon: boolean;
+  daysUntilExpiry: number;
+}
+
+export interface MedicineWithStockDTO {
+  id: string;
+  code: string;
+  name: string;
+  activeIngredient: string;
+  unit: string;
+  importPrice: number;
+  sellPrice: number;
+  minStock: number;
+  validStock: number;
+  expiredStock: number;
+  stockStatus: StockStatus;
+  batches: MedicineBatchDTO[];
+  createdAt: string;
+  updatedAt: string;
+}

@@ -1,0 +1,121 @@
+import { prisma } from "@/lib/prisma";
+import type {
+  MedicineBatchDTO,
+  MedicineWithStockDTO,
+  StockStatus,
+} from "@/lib/validations/medicine";
+
+export function getStartOfToday(): Date {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+export function getDaysBetween(from: Date, to: Date): number {
+  const msPerDay = 1000 * 60 * 60 * 24;
+  return Math.ceil((to.getTime() - from.getTime()) / msPerDay);
+}
+
+export async function getMedicinesWithStock(params?: {
+  q?: string;
+  status?: string;
+}): Promise<{ medicines: MedicineWithStockDTO[]; nextSuggestedCode: string }> {
+  const today = getStartOfToday();
+
+  const [rawMedicines, allCodes] = await Promise.all([
+    prisma.medicine.findMany({
+      where: { isActive: true },
+      include: {
+        batches: {
+          orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
+        },
+      },
+      orderBy: [{ code: "asc" }],
+    }),
+    prisma.medicine.findMany({
+      select: { code: true },
+    }),
+  ]);
+
+  let maxNum = 0;
+  for (const row of allCodes) {
+    const match = /^TH(\d+)$/i.exec(row.code);
+    if (match) {
+      const n = Number.parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  const nextSuggestedCode = `TH${String(maxNum + 1).padStart(4, "0")}`;
+
+  const q = params?.q?.trim().toLowerCase() ?? "";
+  const statusFilter = params?.status ?? "all";
+
+  const mapped: MedicineWithStockDTO[] = rawMedicines.map((med) => {
+    let validStock = 0;
+    let expiredStock = 0;
+
+    const batches: MedicineBatchDTO[] = med.batches.map((b) => {
+      const daysUntilExpiry = getDaysBetween(today, b.expiryDate);
+      const isExpired = b.expiryDate < today;
+      const isExpiringSoon = !isExpired && daysUntilExpiry <= 60;
+
+      if (b.remainingQty > 0) {
+        if (isExpired) {
+          expiredStock += b.remainingQty;
+        } else {
+          validStock += b.remainingQty;
+        }
+      }
+
+      return {
+        id: b.id,
+        batchNumber: b.batchNumber,
+        expiryDate: b.expiryDate.toISOString(),
+        initialQty: b.initialQty,
+        remainingQty: b.remainingQty,
+        importPrice: b.importPrice,
+        isExpired,
+        isExpiringSoon,
+        daysUntilExpiry,
+      };
+    });
+
+    let stockStatus: StockStatus = "in_stock";
+    if (validStock <= 0) {
+      stockStatus = "out_of_stock";
+    } else if (validStock < med.minStock) {
+      stockStatus = "low_stock";
+    }
+
+    return {
+      id: med.id,
+      code: med.code,
+      name: med.name,
+      activeIngredient: med.activeIngredient,
+      unit: med.unit,
+      importPrice: med.importPrice,
+      sellPrice: med.sellPrice,
+      minStock: med.minStock,
+      validStock,
+      expiredStock,
+      stockStatus,
+      batches,
+      createdAt: med.createdAt.toISOString(),
+      updatedAt: med.updatedAt.toISOString(),
+    };
+  });
+
+  const filtered = mapped.filter((m) => {
+    if (statusFilter !== "all" && m.stockStatus !== statusFilter) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      m.code.toLowerCase().includes(q) ||
+      m.name.toLowerCase().includes(q) ||
+      m.activeIngredient.toLowerCase().includes(q)
+    );
+  });
+
+  return { medicines: filtered, nextSuggestedCode };
+}

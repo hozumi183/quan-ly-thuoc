@@ -1,0 +1,417 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import {
+  Plus,
+  Search,
+  Layers,
+  Pencil,
+  Trash2,
+  AlertCircle,
+  CheckCircle2,
+} from "lucide-react";
+import type {
+  MedicineWithStockDTO,
+  StockStatus,
+} from "@/lib/validations/medicine";
+import { formatVND } from "@/lib/utils";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Dialog,
+  DialogBody,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { MedicineFormDialog } from "@/components/medicines/medicine-form-dialog";
+import { MedicineBatchesDialog } from "@/components/medicines/medicine-batches-dialog";
+
+interface MedicinesClientProps {
+  initialMedicines: MedicineWithStockDTO[];
+  initialSuggestedCode: string;
+}
+
+type StatusFilter = "all" | StockStatus;
+
+export function MedicinesClient({
+  initialMedicines,
+  initialSuggestedCode,
+}: MedicinesClientProps) {
+  const [medicines, setMedicines] =
+    useState<MedicineWithStockDTO[]>(initialMedicines);
+  const [suggestedCode, setSuggestedCode] = useState(initialSuggestedCode);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [loading, setLoading] = useState(false);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingMedicine, setEditingMedicine] =
+    useState<MedicineWithStockDTO | null>(null);
+  const [viewingBatches, setViewingBatches] =
+    useState<MedicineWithStockDTO | null>(null);
+  const [deletingMedicine, setDeletingMedicine] =
+    useState<MedicineWithStockDTO | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [notice, setNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  async function refreshMedicines() {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/medicines", { cache: "no-store" });
+      if (!res.ok) throw new Error("Failed");
+      const data = await res.json();
+      setMedicines(data.medicines);
+      setSuggestedCode(data.nextSuggestedCode);
+    } catch {
+      setNotice({
+        type: "error",
+        text: "Không thể làm mới danh sách thuốc.",
+      });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const counts = useMemo(() => {
+    let inStock = 0;
+    let lowStock = 0;
+    let outOfStock = 0;
+    for (const m of medicines) {
+      if (m.stockStatus === "in_stock") inStock++;
+      else if (m.stockStatus === "low_stock") lowStock++;
+      else outOfStock++;
+    }
+    return {
+      all: medicines.length,
+      in_stock: inStock,
+      low_stock: lowStock,
+      out_of_stock: outOfStock,
+    };
+  }, [medicines]);
+
+  const filteredMedicines = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return medicines.filter((m) => {
+      if (statusFilter !== "all" && m.stockStatus !== statusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        m.code.toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q) ||
+        m.activeIngredient.toLowerCase().includes(q)
+      );
+    });
+  }, [medicines, search, statusFilter]);
+
+  function openCreateDialog() {
+    setEditingMedicine(null);
+    setFormOpen(true);
+  }
+
+  function openEditDialog(med: MedicineWithStockDTO) {
+    setEditingMedicine(med);
+    setFormOpen(true);
+  }
+
+  async function handleConfirmDelete() {
+    if (!deletingMedicine) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/medicines/${deletingMedicine.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice({
+          type: "error",
+          text: data.error ?? "Không thể xóa thuốc.",
+        });
+        return;
+      }
+      const deletedName = deletingMedicine.name;
+      setDeletingMedicine(null);
+      await refreshMedicines();
+      setNotice({
+        type: "success",
+        text: `Đã ngừng kinh doanh (xóa mềm) thuốc "${deletedName}".`,
+      });
+    } catch {
+      setNotice({
+        type: "error",
+        text: "Lỗi kết nối khi xóa thuốc.",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const filterTabs: { key: StatusFilter; label: string; count: number }[] = [
+    { key: "all", label: "Tất cả", count: counts.all },
+    { key: "in_stock", label: "Đủ hàng", count: counts.in_stock },
+    { key: "low_stock", label: "Sắp hết hàng", count: counts.low_stock },
+    { key: "out_of_stock", label: "Hết hàng", count: counts.out_of_stock },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {notice && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm ${
+            notice.type === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-red-200 bg-red-50 text-red-700"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {notice.type === "success" ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            )}
+            <span>{notice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-xs underline cursor-pointer"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
+
+      {/* Toolbar */}
+      <Card>
+        <CardContent className="p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+            <div className="relative flex-1 max-w-md">
+              <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Tìm theo mã thuốc, tên thuốc hoặc hoạt chất..."
+                className="pl-9"
+              />
+            </div>
+
+            <Button onClick={openCreateDialog}>
+              <Plus className="h-4 w-4" />
+              Thêm thuốc mới
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {filterTabs.map((tab) => {
+              const active = statusFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[11px] ${
+                      active
+                        ? "bg-white/20 text-primary-foreground"
+                        : "bg-muted text-foreground"
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Table */}
+      <Card>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Mã thuốc</TableHead>
+                <TableHead>Tên thuốc &amp; Hoạt chất</TableHead>
+                <TableHead>ĐVT</TableHead>
+                <TableHead className="text-right">Giá nhập</TableHead>
+                <TableHead className="text-right">Giá bán</TableHead>
+                <TableHead className="text-right">Tồn khả dụng</TableHead>
+                <TableHead>Trạng thái</TableHead>
+                <TableHead className="text-right">Thao tác</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredMedicines.length === 0 ? (
+                <TableRow>
+                  <TableCell
+                    colSpan={8}
+                    className="h-28 text-center text-muted-foreground"
+                  >
+                    {loading
+                      ? "Đang tải danh mục thuốc..."
+                      : "Không tìm thấy mặt hàng thuốc nào phù hợp."}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filteredMedicines.map((med) => (
+                  <TableRow key={med.id}>
+                    <TableCell className="font-mono text-xs font-semibold text-primary">
+                      {med.code}
+                    </TableCell>
+                    <TableCell>
+                      <div className="font-medium text-foreground">
+                        {med.name}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {med.activeIngredient}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-xs">{med.unit}</TableCell>
+                    <TableCell className="text-right text-xs whitespace-nowrap">
+                      {formatVND(med.importPrice)}
+                    </TableCell>
+                    <TableCell className="text-right text-xs font-medium whitespace-nowrap">
+                      {formatVND(med.sellPrice)}
+                    </TableCell>
+                    <TableCell className="text-right whitespace-nowrap">
+                      <div className="font-semibold">
+                        {med.validStock}{" "}
+                        <span className="text-xs font-normal text-muted-foreground">
+                          / min {med.minStock}
+                        </span>
+                      </div>
+                      {med.expiredStock > 0 && (
+                        <div className="text-[11px] text-red-600">
+                          +{med.expiredStock} hết hạn
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {med.stockStatus === "out_of_stock" ? (
+                        <Badge variant="destructive">Hết hàng</Badge>
+                      ) : med.stockStatus === "low_stock" ? (
+                        <Badge variant="warning">Sắp hết hàng</Badge>
+                      ) : (
+                        <Badge variant="success">Đủ hàng</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setViewingBatches(med)}
+                          title="Xem các lô tồn kho"
+                        >
+                          <Layers className="h-4 w-4" />
+                          <span className="hidden xl:inline">Lô</span>
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          onClick={() => openEditDialog(med)}
+                          title="Chỉnh sửa thuốc"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
+                          onClick={() => setDeletingMedicine(med)}
+                          title="Xóa thuốc"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      {/* Modal Thêm / Sửa thuốc */}
+      <MedicineFormDialog
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        editingMedicine={editingMedicine}
+        suggestedCode={suggestedCode}
+        onSaved={async (msg) => {
+          await refreshMedicines();
+          setNotice({ type: "success", text: msg });
+        }}
+      />
+
+      {/* Modal Xem chi tiết lô FEFO */}
+      <MedicineBatchesDialog
+        medicine={viewingBatches}
+        onClose={() => setViewingBatches(null)}
+      />
+
+      {/* Modal Xác nhận xóa mềm */}
+      <Dialog
+        open={Boolean(deletingMedicine)}
+        onOpenChange={(open) => !open && setDeletingMedicine(null)}
+      >
+        <DialogHeader onClose={() => setDeletingMedicine(null)}>
+          <DialogTitle>Xác nhận xóa thuốc</DialogTitle>
+          <DialogDescription>
+            Thao tác này sẽ ẩn thuốc khỏi danh mục kinh doanh (xóa mềm) và vẫn
+            bảo toàn toàn bộ lịch sử phiếu nhập/hóa đơn cũ.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody className="text-sm">
+          Bạn có chắc muốn xóa thuốc{" "}
+          <span className="font-semibold">
+            {deletingMedicine?.name} ({deletingMedicine?.code})
+          </span>{" "}
+          không?
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() => setDeletingMedicine(null)}
+            disabled={deleting}
+          >
+            Hủy
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={handleConfirmDelete}
+            disabled={deleting}
+          >
+            {deleting ? "Đang xóa..." : "Xác nhận xóa"}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+    </div>
+  );
+}
