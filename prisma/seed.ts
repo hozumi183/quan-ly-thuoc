@@ -10,47 +10,41 @@ function addDays(base: Date, days: number): Date {
 }
 
 async function main() {
-  console.log("Đang xóa dữ liệu cũ và tạo dữ liệu mẫu kho thuốc...");
-
-  await prisma.stockTransaction.deleteMany();
-  await prisma.saleItem.deleteMany();
-  await prisma.saleInvoice.deleteMany();
-  await prisma.importItem.deleteMany();
-  await prisma.importReceipt.deleteMany();
-  await prisma.medicineBatch.deleteMany();
-  await prisma.medicineUnit.deleteMany();
-  await prisma.medicine.deleteMany();
-  await prisma.supplier.deleteMany();
+  console.log("Bắt đầu seed dữ liệu mẫu kho thuốc (idempotent)...");
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  // 1. Tạo Nhà cung cấp
-  const [dhg, pharbaco, eco] = await Promise.all([
-    prisma.supplier.create({
-      data: {
-        name: "Công ty CP Dược Hậu Giang (DHG Pharma)",
-        phone: "0292 3891 433",
-        address: "288 Bis Nguyễn Văn Cừ, Ninh Kiều, Cần Thơ",
-      },
-    }),
-    prisma.supplier.create({
-      data: {
-        name: "Công ty CP Dược phẩm Trung ương 1 (Pharbaco)",
-        phone: "024 3845 4561",
-        address: "160 Tôn Đức Thắng, Đống Đa, Hà Nội",
-      },
-    }),
-    prisma.supplier.create({
-      data: {
-        name: "Công ty TNHH Dược phẩm Eco",
-        phone: "1800 556 889",
-        address: "148 Hoàng Hoa Thám, Tân Bình, TP.HCM",
-      },
-    }),
-  ]);
+  // 1. Upsert Nhà cung cấp mẫu
+  const suppliersInput = [
+    {
+      name: "Công ty CP Dược Hậu Giang (DHG Pharma)",
+      phone: "0292 3891 433",
+      address: "288 Bis Nguyễn Văn Cừ, Ninh Kiều, Cần Thơ",
+    },
+    {
+      name: "Công ty CP Dược phẩm Trung ương 1 (Pharbaco)",
+      phone: "024 3845 4561",
+      address: "160 Tôn Đức Thắng, Đống Đa, Hà Nội",
+    },
+    {
+      name: "Công ty TNHH Dược phẩm Eco",
+      phone: "1800 556 889",
+      address: "148 Hoàng Hoa Thám, Tân Bình, TP.HCM",
+    },
+  ];
 
-  // 2. Tạo Danh mục thuốc mẫu
+  const [dhg, pharbaco, eco] = await Promise.all(
+    suppliersInput.map((s) =>
+      prisma.supplier.upsert({
+        where: { name: s.name },
+        update: { phone: s.phone, address: s.address },
+        create: s,
+      })
+    )
+  );
+
+  // 2. Upsert Danh mục thuốc mẫu
   const medicinesData = [
     {
       code: "TH0001",
@@ -127,38 +121,57 @@ async function main() {
   ];
 
   const medicines = await Promise.all(
-    medicinesData.map((m) => prisma.medicine.create({ data: m }))
+    medicinesData.map((m) =>
+      prisma.medicine.upsert({
+        where: { code: m.code },
+        update: {
+          name: m.name,
+          activeIngredient: m.activeIngredient,
+          unit: m.unit,
+          importPrice: m.importPrice,
+          sellPrice: m.sellPrice,
+          minStock: m.minStock,
+        },
+        create: m,
+      })
+    )
   );
   const medByCode = Object.fromEntries(medicines.map((m) => [m.code, m]));
 
-  // 3. Tạo Phiếu nhập kho 1 (tạo các lô với HSD khác nhau để test FEFO & cảnh báo)
+  // 3. Seed Phiếu nhập đầu kỳ & các lô mẫu (chỉ chạy nếu phiếu mẫu chưa tồn tại)
+  const sampleReceiptCode = "PN-20261211-001";
+  const existingReceipt = await prisma.importReceipt.findUnique({
+    where: { code: sampleReceiptCode },
+  });
+
+  if (existingReceipt) {
+    console.log(
+      `Dữ liệu phiếu nhập/xuất mẫu (${sampleReceiptCode}) đã tồn tại — bỏ qua để tránh trùng lặp.`
+    );
+    return;
+  }
+
   const importDate1 = addDays(today, -10);
+  importDate1.setHours(9, 15, 0, 0);
+
   const batchConfigs = [
-    // Hapacol: 2 lô còn hạn (1 lô sắp hết hạn trong 25 ngày, 1 lô còn 240 ngày)
     { code: "TH0001", batchNumber: "LOT-HP-2601", expiryDate: addDays(today, 25), qty: 18, price: 18000 },
     { code: "TH0001", batchNumber: "LOT-HP-2608", expiryDate: addDays(today, 240), qty: 45, price: 18000 },
-    // Amoxicillin: 1 lô sắp hết hạn trong 48 ngày, 1 lô còn 300 ngày
     { code: "TH0002", batchNumber: "LOT-AM-2602", expiryDate: addDays(today, 48), qty: 12, price: 42000 },
     { code: "TH0002", batchNumber: "LOT-AM-2609", expiryDate: addDays(today, 300), qty: 25, price: 42000 },
-    // Omeprazole: tồn thấp hơn ngưỡng tối thiểu (minStock = 15, tồn = 8)
     { code: "TH0003", batchNumber: "LOT-OM-2605", expiryDate: addDays(today, 180), qty: 10, price: 30000 },
-    // Vitamin C: 1 lô đã hết hạn (-5 ngày) + 1 lô còn hạn (150 ngày)
     { code: "TH0004", batchNumber: "LOT-VC-OLD", expiryDate: addDays(today, -5), qty: 6, price: 21000 },
     { code: "TH0004", batchNumber: "LOT-VC-2606", expiryDate: addDays(today, 150), qty: 35, price: 22000 },
-    // Loratadine: tồn thấp (minStock = 30, tồn = 12) và sắp hết hạn trong 35 ngày
     { code: "TH0005", batchNumber: "LOT-LO-2603", expiryDate: addDays(today, 35), qty: 12, price: 8000 },
-    // Berberin: tồn dồi dào
     { code: "TH0006", batchNumber: "LOT-BB-2610", expiryDate: addDays(today, 365), qty: 40, price: 15000 },
-    // Nước muối sinh lý: tồn dồi dào
     { code: "TH0007", batchNumber: "LOT-NM-2611", expiryDate: addDays(today, 400), qty: 80, price: 6500 },
-    // Oresol: hết hàng (0) — không tạo lô để hiển thị trạng thái Hết hàng
   ];
 
   const totalImport1 = batchConfigs.reduce((sum, b) => sum + b.qty * b.price, 0);
 
   const receipt1 = await prisma.importReceipt.create({
     data: {
-      code: "PN-20261211-001",
+      code: sampleReceiptCode,
       supplierId: dhg.id,
       supplierName: dhg.name,
       importDate: importDate1,
@@ -172,8 +185,16 @@ async function main() {
 
   for (const cfg of batchConfigs) {
     const med = medByCode[cfg.code];
-    const batch = await prisma.medicineBatch.create({
-      data: {
+    const batch = await prisma.medicineBatch.upsert({
+      where: {
+        medicineId_batchNumber_expiryDate: {
+          medicineId: med.id,
+          batchNumber: cfg.batchNumber,
+          expiryDate: cfg.expiryDate,
+        },
+      },
+      update: {},
+      create: {
         medicineId: med.id,
         batchNumber: cfg.batchNumber,
         expiryDate: cfg.expiryDate,
@@ -182,7 +203,10 @@ async function main() {
         importPrice: cfg.price,
       },
     });
-    batchByKey[`${cfg.code}:${cfg.batchNumber}`] = { id: batch.id, remainingQty: cfg.qty };
+    batchByKey[`${cfg.code}:${cfg.batchNumber}`] = {
+      id: batch.id,
+      remainingQty: batch.remainingQty,
+    };
 
     await prisma.importItem.create({
       data: {
@@ -218,12 +242,15 @@ async function main() {
     });
   }
 
-  // 4. Tạo 2 Hóa đơn bán lẻ mẫu (hôm qua và hôm nay) theo nguyên tắc FEFO
+  // 4. Seed 2 Hóa đơn bán lẻ mẫu (hôm qua và hôm nay) theo nguyên tắc FEFO
+  const yesterdaySaleTime = addDays(today, -1);
+  yesterdaySaleTime.setHours(15, 30, 0, 0);
+
   const saleItemsSpec = [
     {
       invoiceCode: "HD-20261220-001",
       customerName: "Nguyễn Văn An",
-      saleDate: addDays(today, -1),
+      saleDate: yesterdaySaleTime,
       lines: [
         { code: "TH0001", batchNumber: "LOT-HP-2601", qty: 5, sellPrice: 25000 },
         { code: "TH0003", batchNumber: "LOT-OM-2605", qty: 2, sellPrice: 42000 },
@@ -242,7 +269,15 @@ async function main() {
   ];
 
   for (const inv of saleItemsSpec) {
-    const totalAmount = inv.lines.reduce((sum, l) => sum + l.qty * l.sellPrice, 0);
+    const exists = await prisma.saleInvoice.findUnique({
+      where: { code: inv.invoiceCode },
+    });
+    if (exists) continue;
+
+    const totalAmount = inv.lines.reduce(
+      (sum, l) => sum + l.qty * l.sellPrice,
+      0
+    );
     const invoice = await prisma.saleInvoice.create({
       data: {
         code: inv.invoiceCode,
@@ -262,7 +297,10 @@ async function main() {
         data: { remainingQty: { decrement: line.qty } },
       });
 
-      runningValidBalance[med.id] = Math.max(0, (runningValidBalance[med.id] ?? 0) - line.qty);
+      runningValidBalance[med.id] = Math.max(
+        0,
+        (runningValidBalance[med.id] ?? 0) - line.qty
+      );
 
       await prisma.saleItem.create({
         data: {
