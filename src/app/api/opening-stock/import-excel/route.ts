@@ -108,6 +108,8 @@ export async function POST(request: NextRequest) {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
+    const isDryRun =
+      new URL(request.url).searchParams.get("dryRun") === "true";
     const formData = await request.formData();
     const file = formData.get("file");
     const rawImportDate = String(formData.get("importDate") ?? "").trim();
@@ -293,6 +295,98 @@ export async function POST(request: NextRequest) {
         },
         { status: 400 }
       );
+    }
+
+    // Chế độ xem trước (?dryRun=true): chỉ kiểm tra đối chiếu DB (KHÔNG ghi dữ liệu)
+    if (isDryRun) {
+      const existingMedicines = await prisma.medicine.findMany({
+        select: { id: true, code: true, name: true, isActive: true },
+      });
+
+      type MedPreviewRow = (typeof existingMedicines)[number];
+      const medByCode = new Map<string, MedPreviewRow>();
+      const medByName = new Map<string, MedPreviewRow>();
+      for (const m of existingMedicines) {
+        medByCode.set(m.code.toUpperCase(), m);
+        const nameKey = m.name.trim().toLowerCase();
+        const prev = medByName.get(nameKey);
+        if (!prev || (!prev.isActive && m.isActive)) {
+          medByName.set(nameKey, m);
+        }
+      }
+
+      const allErrors = [...errors];
+      const newMedicinesMap = new Map<
+        string,
+        { code: string; name: string; unit: string }
+      >();
+      const restoredMedicinesMap = new Map<
+        string,
+        { code: string; name: string }
+      >();
+      const seenBatchRowByKey = new Map<string, number>();
+
+      let totalQty = 0;
+      let totalValue = 0;
+
+      for (const row of parsedRows) {
+        const matched =
+          (row.code ? medByCode.get(row.code) : undefined) ??
+          (row.name ? medByName.get(row.name.toLowerCase()) : undefined);
+
+        if (!matched) {
+          if (!row.name && !newMedicinesMap.has(row.code)) {
+            allErrors.push(
+              `Dòng ${row.rowNum}: Mã thuốc "${row.code}" chưa có trong danh mục — vui lòng điền thêm cột Tên thuốc để hệ thống tự tạo mới.`
+            );
+          } else if (row.name) {
+            const newKey = row.code || `name:${row.name.toLowerCase()}`;
+            if (!newMedicinesMap.has(newKey)) {
+              newMedicinesMap.set(newKey, {
+                code: row.code || "(Tự sinh TH)",
+                name: row.name,
+                unit: row.unit,
+              });
+            }
+          }
+        } else if (!matched.isActive) {
+          restoredMedicinesMap.set(matched.code, {
+            code: matched.code,
+            name: matched.name,
+          });
+        }
+
+        const medIdentity = matched
+          ? `id:${matched.id}`
+          : row.code
+            ? `code:${row.code}`
+            : `name:${row.name.toLowerCase()}`;
+        const dupKey = `${medIdentity}|${row.batchNumber}|${row.expiryDate}`;
+        const prevRowNum = seenBatchRowByKey.get(dupKey);
+        if (prevRowNum !== undefined) {
+          allErrors.push(
+            `Dòng ${row.rowNum}: Trùng lặp cùng Thuốc, Số lô "${row.batchNumber}" và HSD ${row.expiryDate} với dòng ${prevRowNum} trong cùng file Excel.`
+          );
+        } else {
+          seenBatchRowByKey.set(dupKey, row.rowNum);
+        }
+
+        totalQty += row.quantity;
+        totalValue += row.quantity * row.unitPrice;
+      }
+
+      return NextResponse.json({
+        dryRun: true,
+        canImport: allErrors.length === 0 && parsedRows.length > 0,
+        validRowsCount: parsedRows.length,
+        errorCount: allErrors.length,
+        errors: allErrors.slice(0, 30),
+        newMedicines: Array.from(newMedicinesMap.values()),
+        restoredMedicines: Array.from(restoredMedicinesMap.values()),
+        totalQty,
+        totalValue,
+        sampleRows: parsedRows.slice(0, 8),
+      });
     }
 
     if (errors.length > 0) {

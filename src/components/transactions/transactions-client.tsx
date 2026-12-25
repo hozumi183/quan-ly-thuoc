@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { toast } from "sonner";
 import {
   Search,
   Download,
@@ -17,6 +18,7 @@ import type {
   TransactionSummaryDTO,
 } from "@/lib/services/transaction-service";
 import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
+import { downloadFileFromApi } from "@/lib/download";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -62,6 +64,7 @@ export function TransactionsClient({
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const exportFilterQuery = useMemo(() => {
     const params = new URLSearchParams();
@@ -97,13 +100,25 @@ export function TransactionsClient({
       const res = await fetch(`/api/transactions?${params.toString()}`, {
         cache: "no-store",
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        let errMsg = "Không thể tải lịch sử giao dịch. Vui lòng thử lại.";
+        try {
+          const errData = await res.json();
+          if (typeof errData?.error === "string") errMsg = errData.error;
+        } catch {
+          // ignore
+        }
+        toast.error(errMsg);
+        return;
+      }
       const data = await res.json();
       setTransactions(data.transactions);
       setSummary(data.summary);
       if (data.pagination) {
         setPagination(data.pagination);
       }
+    } catch {
+      toast.error("Lỗi kết nối máy chủ khi lọc lịch sử giao dịch.");
     } finally {
       setLoading(false);
     }
@@ -117,17 +132,47 @@ export function TransactionsClient({
     void applyFilters({ q: "", type: "ALL", from: "", to: "", page: 1 });
   }
 
-  function handleExportCsv(scope: "import" | "export") {
+  async function handleExportCsv(scope: "import" | "export") {
     const params = new URLSearchParams(exportFilterQuery);
     params.set("format", "csv");
     params.set("scope", scope);
-    window.location.href = `/api/transactions/export?${params.toString()}`;
+    setExporting(true);
+    try {
+      await downloadFileFromApi(
+        `/api/transactions/export?${params.toString()}`,
+        scope === "import" ? "lich-su-nhap-kho.csv" : "lich-su-xuat-ban.csv"
+      );
+      toast.success(
+        scope === "import"
+          ? "Đã tải xuống file CSV lịch sử nhập kho."
+          : "Đã tải xuống file CSV lịch sử xuất bán."
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể xuất file CSV."
+      );
+    } finally {
+      setExporting(false);
+    }
   }
 
-  function handleExportExcel() {
+  async function handleExportExcel() {
     const params = new URLSearchParams(exportFilterQuery);
     params.set("format", "xlsx");
-    window.location.href = `/api/transactions/export?${params.toString()}`;
+    setExporting(true);
+    try {
+      await downloadFileFromApi(
+        `/api/transactions/export?${params.toString()}`,
+        "lich-su-giao-dich.xlsx"
+      );
+      toast.success("Đã tải xuống báo cáo Excel (.xlsx).");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể xuất file Excel."
+      );
+    } finally {
+      setExporting(false);
+    }
   }
 
   return (
@@ -142,7 +187,7 @@ export function TransactionsClient({
             }}
             className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
           >
-            <div className="md:col-span-4 space-y-1">
+            <div className="md:col-span-6 lg:col-span-4 space-y-1">
               <Label htmlFor="tx-search">Tìm kiếm</Label>
               <div className="relative">
                 <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
@@ -156,7 +201,7 @@ export function TransactionsClient({
               </div>
             </div>
 
-            <div className="md:col-span-2 space-y-1">
+            <div className="md:col-span-3 lg:col-span-2 space-y-1">
               <Label htmlFor="tx-from">Từ ngày</Label>
               <Input
                 id="tx-from"
@@ -166,7 +211,7 @@ export function TransactionsClient({
               />
             </div>
 
-            <div className="md:col-span-2 space-y-1">
+            <div className="md:col-span-3 lg:col-span-2 space-y-1">
               <Label htmlFor="tx-to">Đến ngày</Label>
               <Input
                 id="tx-to"
@@ -176,7 +221,7 @@ export function TransactionsClient({
               />
             </div>
 
-            <div className="md:col-span-4 flex flex-wrap items-center gap-2">
+            <div className="md:col-span-12 lg:col-span-4 flex flex-wrap items-center gap-2">
               <Button type="submit" disabled={loading}>
                 {loading ? "Đang lọc..." : "Lọc dữ liệu"}
               </Button>
@@ -230,8 +275,8 @@ export function TransactionsClient({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => handleExportCsv("import")}
-                  disabled={loading}
+                  onClick={() => void handleExportCsv("import")}
+                  disabled={loading || exporting}
                 >
                   <Download className="h-4 w-4" />
                   CSV Nhập
@@ -240,8 +285,8 @@ export function TransactionsClient({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => handleExportCsv("export")}
-                  disabled={loading}
+                  onClick={() => void handleExportCsv("export")}
+                  disabled={loading || exporting}
                 >
                   <Download className="h-4 w-4" />
                   CSV Xuất
@@ -250,11 +295,11 @@ export function TransactionsClient({
                   type="button"
                   variant="secondary"
                   size="sm"
-                  onClick={handleExportExcel}
-                  disabled={loading}
+                  onClick={() => void handleExportExcel()}
+                  disabled={loading || exporting}
                 >
                   <FileSpreadsheet className="h-4 w-4" />
-                  Excel (.xlsx)
+                  {exporting ? "Đang xuất..." : "Excel (.xlsx)"}
                 </Button>
               </div>
             )}

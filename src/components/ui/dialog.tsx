@@ -5,13 +5,30 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
+type DialogSize = "sm" | "md" | "lg" | "xl";
+
+const DIALOG_SIZE_CLASSES: Record<DialogSize, string> = {
+  sm: "max-w-md",
+  md: "max-w-lg",
+  lg: "max-w-2xl",
+  xl: "max-w-4xl",
+};
+
 interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  size?: DialogSize;
+  className?: string;
   children: React.ReactNode;
 }
 
-export function Dialog({ open, onOpenChange, children }: DialogProps) {
+export function Dialog({
+  open,
+  onOpenChange,
+  size = "md",
+  className,
+  children,
+}: DialogProps) {
   React.useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -37,7 +54,13 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
         className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
         onClick={() => onOpenChange(false)}
       />
-      <div className="relative z-10 w-full max-w-lg max-h-[90vh] flex flex-col rounded-xl border border-border bg-card text-card-foreground shadow-lg">
+      <div
+        className={cn(
+          "relative z-10 w-full max-h-[90dvh] flex flex-col rounded-xl border border-border bg-card text-card-foreground shadow-lg",
+          DIALOG_SIZE_CLASSES[size],
+          className
+        )}
+      >
         {children}
       </div>
     </div>

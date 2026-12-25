@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CurrencyInput } from "@/components/ui/currency-input";
 import { Label } from "@/components/ui/label";
 
 interface MedicineFormDialogProps {
@@ -77,9 +78,9 @@ export function MedicineFormDialog({
         name: name.trim(),
         activeIngredient: activeIngredient.trim(),
         unit: unit.trim(),
-        importPrice: Number(importPrice),
-        sellPrice: Number(sellPrice),
-        minStock: Number(minStock),
+        importPrice: Number(importPrice || 0),
+        sellPrice: Number(sellPrice || 0),
+        minStock: Number(minStock || 0),
       };
 
       const url = editingMedicine
@@ -201,26 +202,20 @@ export function MedicineFormDialog({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="med-import-price">Giá nhập (VNĐ) *</Label>
-              <Input
+              <CurrencyInput
                 id="med-import-price"
-                type="number"
-                min={0}
-                step={1}
                 value={importPrice}
-                onChange={(e) => setImportPrice(e.target.value)}
+                onValueChange={setImportPrice}
                 required
               />
             </div>
 
             <div className="space-y-1.5">
               <Label htmlFor="med-sell-price">Giá bán (VNĐ) *</Label>
-              <Input
+              <CurrencyInput
                 id="med-sell-price"
-                type="number"
-                min={0}
-                step={1}
                 value={sellPrice}
-                onChange={(e) => setSellPrice(e.target.value)}
+                onValueChange={setSellPrice}
                 required
               />
             </div>
@@ -234,6 +229,7 @@ export function MedicineFormDialog({
                 step={1}
                 value={minStock}
                 onChange={(e) => setMinStock(e.target.value)}
+                onWheel={(e) => e.currentTarget.blur()}
                 required
               />
             </div>

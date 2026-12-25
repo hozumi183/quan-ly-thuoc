@@ -34,7 +34,11 @@ export function MedicineBatchesDialog({
   const batches = medicine?.batches ?? [];
 
   return (
-    <Dialog open={Boolean(medicine)} onOpenChange={(open) => !open && onClose()}>
+    <Dialog
+      open={Boolean(medicine)}
+      onOpenChange={(open) => !open && onClose()}
+      size="lg"
+    >
       <DialogHeader onClose={onClose}>
         <DialogTitle>
           Chi tiết lô tồn kho — {medicine?.name}

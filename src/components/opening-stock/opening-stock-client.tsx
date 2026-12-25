@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import {
   Plus,
   Trash2,
@@ -8,14 +10,14 @@ import {
   Download,
   Upload,
   Eye,
-  CheckCircle2,
-  AlertCircle,
   Calendar,
   Search,
   FileSpreadsheet,
   Package,
   Layers,
   Wallet,
+  AlertCircle,
+  CheckCircle2,
 } from "lucide-react";
 import {
   RECEIPT_TYPE_LABELS,
@@ -26,7 +28,8 @@ import type {
   OpeningStockExpiryFilter,
   OpeningStockReportDTO,
 } from "@/lib/services/opening-stock-service";
-import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
+import { formatDate, formatVND, normalizeVietnamese } from "@/lib/utils";
+import { downloadFileFromApi } from "@/lib/download";
 import { getTodayInputValueVn } from "@/lib/date-vn";
 import {
   Card,
@@ -36,6 +39,8 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CurrencyInput } from "@/components/ui/currency-input";
+import { MedicineCombobox } from "@/components/ui/medicine-combobox";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { TransactionTypeBadge } from "@/components/ui/transaction-type-badge";
@@ -73,6 +78,28 @@ interface DraftOpeningRow {
   unitPrice: string;
 }
 
+interface ExcelPreviewData {
+  dryRun: true;
+  canImport: boolean;
+  validRowsCount: number;
+  errorCount: number;
+  errors: string[];
+  newMedicines: { code: string; name: string; unit: string }[];
+  restoredMedicines: { code: string; name: string }[];
+  totalQty: number;
+  totalValue: number;
+  sampleRows: {
+    rowNum: number;
+    code: string;
+    name: string;
+    unit: string;
+    batchNumber: string;
+    expiryDate: string;
+    quantity: number;
+    unitPrice: number;
+  }[];
+}
+
 function createEmptyRow(): DraftOpeningRow {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -91,17 +118,24 @@ export function OpeningStockClient({
   dataVersion,
   onDataChanged,
 }: OpeningStockClientProps) {
+  const router = useRouter();
   const [receipts, setReceipts] = useState<ImportReceiptDTO[]>(initialReceipts);
   const [medicines, setMedicines] =
     useState<MedicineOptionDTO[]>(initialMedicines);
   const [report, setReport] = useState<OpeningStockReportDTO>(initialReport);
 
   const [importDate, setImportDate] = useState(getTodayInputValueVn);
-  const [note, setNote] = useState("Kiểm kê tồn cuối năm 2026");
+  const [note, setNote] = useState("Kiểm kê tồn đầu kỳ");
   const [rows, setRows] = useState<DraftOpeningRow[]>([createEmptyRow()]);
 
   const [submitting, setSubmitting] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [previewingExcel, setPreviewingExcel] = useState(false);
+  const [committingExcel, setCommittingExcel] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [pendingExcelFile, setPendingExcelFile] = useState<File | null>(null);
+  const [excelPreview, setExcelPreview] = useState<ExcelPreviewData | null>(
+    null
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isFirstRenderRef = useRef(true);
 
@@ -109,12 +143,6 @@ export function OpeningStockClient({
   const [checkSearch, setCheckSearch] = useState("");
   const [checkExpiry, setCheckExpiry] =
     useState<OpeningStockExpiryFilter>("all");
-
-  const [notice, setNotice] = useState<{
-    type: "success" | "error";
-    text: string;
-    details?: string[];
-  } | null>(null);
 
   const [viewingReceipt, setViewingReceipt] = useState<ImportReceiptDTO | null>(
     null
@@ -158,9 +186,9 @@ export function OpeningStockClient({
     }, 0);
   }, [rows]);
 
-  // Lọc bảng Check tồn đầu kỳ phía client (khớp logic server)
+  // Lọc bảng Check tồn đầu kỳ phía client không dấu
   const filteredCheckRows = useMemo(() => {
-    const q = checkSearch.trim().toLowerCase();
+    const nq = normalizeVietnamese(checkSearch);
     return report.rows.filter((row) => {
       if (checkExpiry === "expiring") {
         if (row.isExpired || row.daysUntilExpiry > 60) return false;
@@ -168,13 +196,10 @@ export function OpeningStockClient({
         if (!row.isExpired) return false;
       }
 
-      if (!q) return true;
-      return (
-        row.medicineName.toLowerCase().includes(q) ||
-        row.medicineCode.toLowerCase().includes(q) ||
-        row.batchNumber.toLowerCase().includes(q) ||
-        row.receiptCode.toLowerCase().includes(q)
-      );
+      if (!nq) return true;
+      return normalizeVietnamese(
+        `${row.medicineName} ${row.medicineCode} ${row.batchNumber} ${row.receiptCode}`
+      ).includes(nq);
     });
   }, [report.rows, checkSearch, checkExpiry]);
 
@@ -212,45 +237,62 @@ export function OpeningStockClient({
     );
   }
 
-  function handleExportOpeningReport() {
+  async function handleExportOpeningReport() {
     const params = new URLSearchParams();
     if (checkSearch.trim()) params.set("q", checkSearch.trim());
     if (checkExpiry !== "all") params.set("expiry", checkExpiry);
-    window.location.href = `/api/opening-stock/export?${params.toString()}`;
+    setExporting(true);
+    try {
+      await downloadFileFromApi(
+        `/api/opening-stock/export?${params.toString()}`,
+        "bao-cao-ton-dau-ky.xlsx"
+      );
+      toast.success("Đã tải xuống báo cáo tồn đầu kỳ (.xlsx).");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể xuất báo cáo Excel."
+      );
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleDownloadTemplate() {
+    setExporting(true);
+    try {
+      await downloadFileFromApi(
+        "/api/opening-stock/template",
+        "mau-ton-dau-ky.xlsx"
+      );
+      toast.success("Đã tải file mẫu Excel tồn đầu kỳ.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể tải file mẫu Excel."
+      );
+    } finally {
+      setExporting(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
 
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
       if (!r.medicineId) {
-        setNotice({
-          type: "error",
-          text: `Dòng ${i + 1}: Vui lòng chọn mặt hàng thuốc.`,
-        });
+        toast.error(`Dòng ${i + 1}: Vui lòng chọn mặt hàng thuốc.`);
         return;
       }
       if (!r.batchNumber.trim()) {
-        setNotice({
-          type: "error",
-          text: `Dòng ${i + 1}: Số lô (Batch) là bắt buộc.`,
-        });
+        toast.error(`Dòng ${i + 1}: Số lô (Batch) là bắt buộc.`);
         return;
       }
       if (!r.expiryDate) {
-        setNotice({
-          type: "error",
-          text: `Dòng ${i + 1}: Hạn sử dụng (HSD) là bắt buộc.`,
-        });
+        toast.error(`Dòng ${i + 1}: Hạn sử dụng (HSD) là bắt buộc.`);
         return;
       }
       if ((Number(r.quantity) || 0) <= 0) {
-        setNotice({
-          type: "error",
-          text: `Dòng ${i + 1}: Số lượng tồn đầu kỳ phải lớn hơn 0.`,
-        });
+        toast.error(`Dòng ${i + 1}: Số lượng tồn đầu kỳ phải lớn hơn 0.`);
         return;
       }
     }
@@ -264,55 +306,82 @@ export function OpeningStockClient({
           type: "OPENING_STOCK",
           supplierName: "Tồn kho đầu kỳ",
           importDate,
-          note: note.trim() || "Kiểm kê tồn cuối năm 2026",
+          note: note.trim() || "Kiểm kê tồn đầu kỳ",
           items: rows.map((r) => ({
             medicineId: r.medicineId,
             batchNumber: r.batchNumber.trim().toUpperCase(),
             expiryDate: r.expiryDate,
             quantity: Number(r.quantity),
-            unitPrice: Number(r.unitPrice),
+            unitPrice: Number(r.unitPrice || 0),
           })),
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        setNotice({
-          type: "error",
-          text: data.error ?? "Không thể lưu phiếu tồn đầu kỳ.",
-        });
+        toast.error(data.error ?? "Không thể lưu phiếu tồn đầu kỳ.");
         return;
       }
 
       setRows([createEmptyRow()]);
       await refreshData();
       onDataChanged();
-      setNotice({
-        type: "success",
-        text: `Đã lưu phiếu Tồn đầu kỳ ${data.receipt.code} và cộng dồn tồn kho theo đúng Lô + HSD (sẵn sàng bán FEFO).`,
-      });
+      router.refresh();
+      toast.success(
+        `Đã lưu phiếu Tồn đầu kỳ ${data.receipt.code} và cộng dồn tồn kho theo Lô + HSD.`
+      );
     } catch {
-      setNotice({
-        type: "error",
-        text: "Không thể kết nối máy chủ. Vui lòng thử lại.",
-      });
+      toast.error("Không thể kết nối máy chủ. Vui lòng thử lại.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleExcelUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  // Bước 1: Xem trước file Excel (?dryRun=true) trước khi ghi DB
+  async function handleExcelSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setNotice(null);
-    setUploading(true);
-
+    setPreviewingExcel(true);
     try {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("importDate", importDate);
-      formData.append("note", note.trim() || "Kiểm kê tồn cuối năm 2026");
+      formData.append("note", note.trim() || "Kiểm kê tồn đầu kỳ");
+
+      const res = await fetch("/api/opening-stock/import-excel?dryRun=true", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "File Excel không hợp lệ.");
+        return;
+      }
+
+      setPendingExcelFile(file);
+      setExcelPreview(data as ExcelPreviewData);
+    } catch {
+      toast.error("Lỗi kết nối khi kiểm tra file Excel.");
+    } finally {
+      setPreviewingExcel(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  }
+
+  // Bước 2: Người dùng bấm "Xác nhận nhập vào kho" sau khi kiểm tra Preview
+  async function handleConfirmExcelImport() {
+    if (!pendingExcelFile) return;
+
+    setCommittingExcel(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", pendingExcelFile);
+      formData.append("importDate", importDate);
+      formData.append("note", note.trim() || "Kiểm kê tồn đầu kỳ");
 
       const res = await fetch("/api/opening-stock/import-excel", {
         method: "POST",
@@ -321,87 +390,35 @@ export function OpeningStockClient({
 
       const data = await res.json();
       if (!res.ok) {
-        setNotice({
-          type: "error",
-          text: data.error ?? "Không thể nhập dữ liệu từ file Excel.",
-          details: Array.isArray(data.details) ? data.details : undefined,
-        });
+        toast.error(data.error ?? "Không thể nhập dữ liệu từ file Excel.");
         return;
       }
 
+      setExcelPreview(null);
+      setPendingExcelFile(null);
       await refreshData();
       onDataChanged();
+      router.refresh();
 
-      const notes: string[] = [];
+      const extra: string[] = [];
       if (data.createdMedicinesCount > 0) {
-        notes.push(
-          `Đã tự động tạo mới ${data.createdMedicinesCount} thuốc chưa có trong danh mục.`
-        );
+        extra.push(`tạo mới ${data.createdMedicinesCount} thuốc`);
       }
       if (data.restoredMedicinesCount > 0) {
-        const codesList = Array.isArray(data.restoredCodes)
-          ? data.restoredCodes.join(", ")
-          : "";
-        notes.push(
-          `Đã tự động khôi phục ${data.restoredMedicinesCount} mã thuốc từng ngừng kinh doanh${codesList ? ` (${codesList})` : ""}.`
-        );
+        extra.push(`khôi phục ${data.restoredMedicinesCount} thuốc`);
       }
-
-      setNotice({
-        type: "success",
-        text: `Đã nhập thành công ${data.importedRows} dòng từ Excel vào phiếu Tồn đầu kỳ ${data.receipt.code}.`,
-        details: notes.length > 0 ? notes : undefined,
-      });
+      toast.success(
+        `Đã nhập ${data.importedRows} dòng vào phiếu ${data.receipt.code}${extra.length ? ` (${extra.join(", ")})` : ""}.`
+      );
     } catch {
-      setNotice({
-        type: "error",
-        text: "Lỗi kết nối khi tải file Excel lên máy chủ.",
-      });
+      toast.error("Lỗi kết nối khi ghi file Excel vào kho.");
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
+      setCommittingExcel(false);
     }
   }
 
   return (
     <div className="space-y-6">
-      {notice && (
-        <div
-          className={`rounded-lg border px-4 py-3 text-sm space-y-1.5 ${
-            notice.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-700"
-          }`}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2 font-medium">
-              {notice.type === "success" ? (
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-              ) : (
-                <AlertCircle className="h-4 w-4 shrink-0" />
-              )}
-              <span>{notice.text}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="text-xs underline cursor-pointer shrink-0"
-            >
-              Đóng
-            </button>
-          </div>
-          {notice.details && notice.details.length > 0 && (
-            <ul className="list-disc pl-6 text-xs space-y-0.5">
-              {notice.details.map((d, idx) => (
-                <li key={idx}>{d}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
       {/* 1. Khối Check / Đối chiếu Tồn đầu kỳ */}
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-3">
@@ -461,11 +478,11 @@ export function OpeningStockClient({
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={handleExportOpeningReport}
-                disabled={filteredCheckRows.length === 0}
+                onClick={() => void handleExportOpeningReport()}
+                disabled={filteredCheckRows.length === 0 || exporting}
               >
                 <FileSpreadsheet className="h-4 w-4" />
-                Xuất Excel
+                {exporting ? "Đang xuất..." : "Xuất Excel"}
               </Button>
             </div>
 
@@ -586,7 +603,7 @@ export function OpeningStockClient({
                           {row.currentRemainingQty} {row.unit}
                         </TableCell>
                         <TableCell className="text-xs whitespace-nowrap">
-                          {formatDateTime(row.importDate)}
+                          {formatDate(row.importDate)}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground max-w-[180px] truncate">
                           {row.note || "—"}
@@ -627,9 +644,8 @@ export function OpeningStockClient({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  window.location.href = "/api/opening-stock/template";
-                }}
+                disabled={exporting}
+                onClick={() => void handleDownloadTemplate()}
               >
                 <Download className="h-4 w-4" />
                 Tải mẫu Excel
@@ -640,17 +656,17 @@ export function OpeningStockClient({
                 type="file"
                 accept=".xlsx"
                 className="hidden"
-                onChange={handleExcelUpload}
+                onChange={handleExcelSelect}
               />
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                disabled={uploading}
+                disabled={previewingExcel || committingExcel}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload className="h-4 w-4" />
-                {uploading ? "Đang xử lý..." : "Nhập Excel"}
+                {previewingExcel ? "Đang kiểm tra file..." : "Chọn file Excel (Xem trước)"}
               </Button>
             </div>
           </div>
@@ -735,22 +751,14 @@ export function OpeningStockClient({
 
                       return (
                         <TableRow key={row.key}>
-                          <TableCell>
-                            <select
+                          <TableCell className="min-w-[240px]">
+                            <MedicineCombobox
+                              medicines={medicines}
                               value={row.medicineId}
-                              onChange={(e) =>
-                                handleMedicineChange(row.key, e.target.value)
+                              onChange={(medId) =>
+                                handleMedicineChange(row.key, medId)
                               }
-                              required
-                              className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            >
-                              <option value="">-- Chọn thuốc --</option>
-                              {medicines.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  [{m.code}] {m.name} ({m.unit})
-                                </option>
-                              ))}
-                            </select>
+                            />
                             {med && (
                               <p className="text-[11px] text-muted-foreground mt-1 truncate">
                                 {med.activeIngredient}
@@ -790,18 +798,16 @@ export function OpeningStockClient({
                               onChange={(e) =>
                                 updateRow(row.key, { quantity: e.target.value })
                               }
+                              onWheel={(e) => e.currentTarget.blur()}
                               required
                             />
                           </TableCell>
                           <TableCell>
-                            <Input
-                              type="number"
-                              min={0}
-                              step={1}
+                            <CurrencyInput
                               value={row.unitPrice}
-                              onChange={(e) =>
+                              onValueChange={(val) =>
                                 updateRow(row.key, {
-                                  unitPrice: e.target.value,
+                                  unitPrice: val,
                                 })
                               }
                               required
@@ -895,7 +901,7 @@ export function OpeningStockClient({
                     <TableCell className="text-xs whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
                         <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                        {formatDateTime(r.importDate)}
+                        {formatDate(r.importDate)}
                       </span>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground max-w-xs truncate">
@@ -925,10 +931,193 @@ export function OpeningStockClient({
         </CardContent>
       </Card>
 
+      {/* Dialog xem trước & xác nhận Import Excel */}
+      <Dialog
+        open={Boolean(excelPreview)}
+        onOpenChange={(open) => {
+          if (!open && !committingExcel) {
+            setExcelPreview(null);
+            setPendingExcelFile(null);
+          }
+        }}
+        size="xl"
+      >
+        <DialogHeader
+          onClose={() => {
+            if (!committingExcel) {
+              setExcelPreview(null);
+              setPendingExcelFile(null);
+            }
+          }}
+        >
+          <DialogTitle>Xem trước dữ liệu Import Excel tồn đầu kỳ</DialogTitle>
+          <DialogDescription>
+            File: {pendingExcelFile?.name} — Kiểm tra kết quả đối chiếu trước
+            khi xác nhận ghi vào kho.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody className="space-y-4 text-xs">
+          {excelPreview && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-md bg-emerald-50 border border-emerald-200 p-3">
+                  <p className="text-emerald-700">Dòng hợp lệ</p>
+                  <p className="text-lg font-bold text-emerald-800 mt-0.5">
+                    {excelPreview.validRowsCount}
+                  </p>
+                </div>
+                <div
+                  className={`rounded-md border p-3 ${
+                    excelPreview.errorCount > 0
+                      ? "bg-red-50 border-red-200 text-red-700"
+                      : "bg-muted/40 border-border text-muted-foreground"
+                  }`}
+                >
+                  <p>Dòng lỗi</p>
+                  <p className="text-lg font-bold mt-0.5">
+                    {excelPreview.errorCount}
+                  </p>
+                </div>
+                <div className="rounded-md bg-muted/40 border border-border p-3">
+                  <p className="text-muted-foreground">Tổng số lượng</p>
+                  <p className="text-lg font-bold mt-0.5">
+                    {excelPreview.totalQty.toLocaleString("vi-VN")}
+                  </p>
+                </div>
+                <div className="rounded-md bg-muted/40 border border-border p-3">
+                  <p className="text-muted-foreground">Tổng giá trị vốn</p>
+                  <p className="text-lg font-bold text-primary mt-0.5">
+                    {formatVND(excelPreview.totalValue)}
+                  </p>
+                </div>
+              </div>
+
+              {excelPreview.errors.length > 0 && (
+                <div className="rounded-md border border-red-200 bg-red-50 p-3 text-red-700 space-y-1">
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    Cần sửa {excelPreview.errorCount} lỗi trong file Excel trước
+                    khi nhập:
+                  </p>
+                  <ul className="list-disc pl-5 space-y-0.5 max-h-40 overflow-y-auto">
+                    {excelPreview.errors.map((err, i) => (
+                      <li key={i}>{err}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {excelPreview.restoredMedicines.length > 0 && (
+                <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-800">
+                  <p className="font-semibold">
+                    Sẽ tự động khôi phục {excelPreview.restoredMedicines.length}{" "}
+                    mã thuốc từng ngừng kinh doanh:
+                  </p>
+                  <p className="mt-1">
+                    {excelPreview.restoredMedicines
+                      .map((m) => `${m.code} (${m.name})`)
+                      .join(", ")}
+                  </p>
+                </div>
+              )}
+
+              {excelPreview.newMedicines.length > 0 && (
+                <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-blue-800">
+                  <p className="font-semibold">
+                    Sẽ tự động tạo mới {excelPreview.newMedicines.length} mặt
+                    hàng chưa có trong danh mục:
+                  </p>
+                  <p className="mt-1">
+                    {excelPreview.newMedicines
+                      .slice(0, 12)
+                      .map((m) => `${m.code} — ${m.name} (${m.unit})`)
+                      .join("; ")}
+                    {excelPreview.newMedicines.length > 12
+                      ? ` ...và ${excelPreview.newMedicines.length - 12} thuốc khác`
+                      : ""}
+                  </p>
+                </div>
+              )}
+
+              {excelPreview.sampleRows.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="font-medium text-muted-foreground">
+                    Xem trước {excelPreview.sampleRows.length} dòng đầu tiên:
+                  </p>
+                  <div className="rounded-lg border border-border overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Dòng</TableHead>
+                          <TableHead>Mã / Tên thuốc</TableHead>
+                          <TableHead>Số lô</TableHead>
+                          <TableHead>HSD</TableHead>
+                          <TableHead className="text-right">SL</TableHead>
+                          <TableHead className="text-right">Giá vốn</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {excelPreview.sampleRows.map((row) => (
+                          <TableRow key={row.rowNum}>
+                            <TableCell className="text-muted-foreground">
+                              #{row.rowNum}
+                            </TableCell>
+                            <TableCell>
+                              <span className="font-mono font-semibold text-primary">
+                                {row.code || "(Tự sinh)"}
+                              </span>{" "}
+                              {row.name}
+                            </TableCell>
+                            <TableCell className="font-mono">
+                              {row.batchNumber}
+                            </TableCell>
+                            <TableCell>{formatDate(row.expiryDate)}</TableCell>
+                            <TableCell className="text-right">
+                              {row.quantity} {row.unit}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {formatVND(row.unitPrice)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={committingExcel}
+            onClick={() => {
+              setExcelPreview(null);
+              setPendingExcelFile(null);
+            }}
+          >
+            Hủy
+          </Button>
+          <Button
+            type="button"
+            disabled={!excelPreview?.canImport || committingExcel}
+            onClick={() => void handleConfirmExcelImport()}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            {committingExcel
+              ? "Đang nhập vào kho..."
+              : `Xác nhận nhập vào kho (${excelPreview?.validRowsCount ?? 0} dòng)`}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+
       {/* Dialog xem chi tiết phiếu */}
       <Dialog
         open={Boolean(viewingReceipt)}
         onOpenChange={(open) => !open && setViewingReceipt(null)}
+        size="lg"
       >
         <DialogHeader onClose={() => setViewingReceipt(null)}>
           <DialogTitle>
@@ -936,7 +1125,7 @@ export function OpeningStockClient({
           </DialogTitle>
           <DialogDescription>
             {viewingReceipt ? RECEIPT_TYPE_LABELS[viewingReceipt.type] : ""} •{" "}
-            {viewingReceipt ? formatDateTime(viewingReceipt.importDate) : ""}
+            {viewingReceipt ? formatDate(viewingReceipt.importDate) : ""}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">

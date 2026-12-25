@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import {
   Search,
   Scale,
-  CheckCircle2,
-  AlertCircle,
   Eye,
   Calendar,
   CopyCheck,
@@ -14,7 +14,7 @@ import type {
   AuditBatchDTO,
   InventoryAuditDTO,
 } from "@/lib/validations/audit";
-import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
+import { formatDate, formatVND, normalizeVietnamese } from "@/lib/utils";
 import { getTodayInputValueVn } from "@/lib/date-vn";
 import {
   Card,
@@ -70,6 +70,7 @@ export function AuditClient({
   dataVersion,
   onDataChanged,
 }: AuditClientProps) {
+  const router = useRouter();
   const [batches, setBatches] = useState<AuditBatchDTO[]>(initialBatches);
   const [audits, setAudits] = useState<InventoryAuditDTO[]>(initialAudits);
 
@@ -89,10 +90,6 @@ export function AuditClient({
   const [viewingAudit, setViewingAudit] = useState<InventoryAuditDTO | null>(
     null
   );
-  const [notice, setNotice] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
 
   const isFirstRenderRef = useRef(true);
 
@@ -179,8 +176,19 @@ export function AuditClient({
     };
   }, [batches, entries]);
 
+  // Cảnh báo beforeunload khi đang có dữ liệu đếm kiểm kê chưa chốt
+  useEffect(() => {
+    if (evaluation.countedCount === 0) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [evaluation.countedCount]);
+
   const visibleBatches = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const nq = normalizeVietnamese(search);
     return batches.filter((b) => {
       if (!showZeroStock && b.systemQty === 0) {
         const entry = entries[b.batchId];
@@ -194,12 +202,10 @@ export function AuditClient({
         if (!Number.isInteger(num) || num === b.systemQty) return false;
       }
 
-      if (!q) return true;
-      return (
-        b.medicineName.toLowerCase().includes(q) ||
-        b.medicineCode.toLowerCase().includes(q) ||
-        b.batchNumber.toLowerCase().includes(q)
-      );
+      if (!nq) return true;
+      return normalizeVietnamese(
+        `${b.medicineName} ${b.medicineCode} ${b.batchNumber}`
+      ).includes(nq);
     });
   }, [batches, entries, search, showZeroStock, onlyDiff]);
 
@@ -220,19 +226,16 @@ export function AuditClient({
   }
 
   function handleOpenConfirm() {
-    setNotice(null);
     if (evaluation.hasInvalid) {
-      setNotice({
-        type: "error",
-        text: "Có ô Tồn thực tế không hợp lệ (phải là số nguyên không âm ≥ 0).",
-      });
+      toast.error(
+        "Có ô Tồn thực tế không hợp lệ (phải là số nguyên không âm ≥ 0)."
+      );
       return;
     }
     if (evaluation.diffCount === 0) {
-      setNotice({
-        type: "error",
-        text: "Chưa có dòng nào chênh lệch giữa tồn thực tế và tồn hệ thống để cân bằng.",
-      });
+      toast.error(
+        "Chưa có dòng nào chênh lệch giữa tồn thực tế và tồn hệ thống để cân bằng."
+      );
       return;
     }
     setConfirmOpen(true);
@@ -240,7 +243,6 @@ export function AuditClient({
 
   async function handleConfirmAudit() {
     setSubmitting(true);
-    setNotice(null);
 
     try {
       const payload = {
@@ -262,10 +264,7 @@ export function AuditClient({
       const data = await res.json();
       if (!res.ok) {
         setConfirmOpen(false);
-        setNotice({
-          type: "error",
-          text: data.error ?? "Không thể chốt phiếu kiểm kê.",
-        });
+        toast.error(data.error ?? "Không thể chốt phiếu kiểm kê.");
         await refreshAuditData();
         return;
       }
@@ -274,16 +273,13 @@ export function AuditClient({
       setEntries({});
       await refreshAuditData();
       onDataChanged();
-      setNotice({
-        type: "success",
-        text: `Đã chốt phiếu kiểm kê ${data.audit.code} (${data.audit.totalItems} lô được cân bằng về đúng tồn thực tế).`,
-      });
+      router.refresh();
+      toast.success(
+        `Đã chốt phiếu kiểm kê ${data.audit.code} (${data.audit.totalItems} lô được cân bằng về đúng tồn thực tế).`
+      );
     } catch {
       setConfirmOpen(false);
-      setNotice({
-        type: "error",
-        text: "Lỗi kết nối máy chủ khi chốt kiểm kê.",
-      });
+      toast.error("Lỗi kết nối máy chủ khi chốt kiểm kê.");
     } finally {
       setSubmitting(false);
     }
@@ -296,32 +292,6 @@ export function AuditClient({
           <option key={r} value={r} />
         ))}
       </datalist>
-
-      {notice && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm ${
-            notice.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-700"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {notice.type === "success" ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span>{notice.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-xs underline cursor-pointer"
-          >
-            Đóng
-          </button>
-        </div>
-      )}
 
       {/* Bảng kiểm kê thực tế */}
       <Card>
@@ -497,6 +467,7 @@ export function AuditClient({
                                 actual: e.target.value,
                               })
                             }
+                            onWheel={(e) => e.currentTarget.blur()}
                             className={
                               hasVal && !isValid
                                 ? "border-red-500 focus-visible:ring-red-500"
@@ -541,11 +512,12 @@ export function AuditClient({
             </Table>
           </div>
 
-          {/* Thanh tổng kết & nút chốt kiểm kê */}
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 rounded-lg border border-border bg-muted/30 p-4">
+          {/* Thanh tổng kết & nút chốt kiểm kê dính đáy màn hình */}
+          <div className="sticky bottom-0 z-20 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 rounded-lg border border-border bg-card/95 backdrop-blur p-4 shadow-md">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
               <span>
-                Đã đếm: <strong>{evaluation.countedCount}</strong> lô
+                Đã đếm: <strong>{evaluation.countedCount}</strong> /{" "}
+                {batches.length} lô
               </span>
               <span>
                 Có chênh lệch:{" "}
@@ -644,7 +616,7 @@ export function AuditClient({
                     <TableCell className="text-xs whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
                         <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                        {formatDateTime(a.auditDate)}
+                        {formatDate(a.auditDate)}
                       </span>
                     </TableCell>
                     <TableCell className="text-right text-xs">
@@ -695,7 +667,7 @@ export function AuditClient({
       </Card>
 
       {/* Dialog Xác nhận chốt kiểm kê */}
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen} size="lg">
         <DialogHeader onClose={() => setConfirmOpen(false)}>
           <DialogTitle>Xác nhận Chốt kiểm kê &amp; Cân bằng kho</DialogTitle>
           <DialogDescription>
@@ -784,12 +756,13 @@ export function AuditClient({
       <Dialog
         open={Boolean(viewingAudit)}
         onOpenChange={(open) => !open && setViewingAudit(null)}
+        size="xl"
       >
         <DialogHeader onClose={() => setViewingAudit(null)}>
           <DialogTitle>Chi tiết kiểm kê — {viewingAudit?.code}</DialogTitle>
           <DialogDescription>
-            Thời gian:{" "}
-            {viewingAudit ? formatDateTime(viewingAudit.auditDate) : ""} •{" "}
+            Ngày kiểm kê:{" "}
+            {viewingAudit ? formatDate(viewingAudit.auditDate) : ""} •{" "}
             {viewingAudit?.totalItems ?? 0} lô điều chỉnh
             {viewingAudit?.createdByName
               ? ` • Người lập: ${viewingAudit.createdByName}`

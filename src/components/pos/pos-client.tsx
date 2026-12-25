@@ -1,17 +1,18 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import {
   Search,
   ShoppingCart,
   Plus,
   Minus,
   Trash2,
-  CheckCircle2,
-  AlertCircle,
   Eye,
   Printer,
   Receipt,
+  Banknote,
 } from "lucide-react";
 import { allocateFefoBatches } from "@/lib/fefo";
 import { getTodayDateOnlyUtc } from "@/lib/date-vn";
@@ -19,7 +20,12 @@ import type {
   PosMedicineDTO,
   SaleInvoiceDTO,
 } from "@/lib/validations/sale";
-import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
+import {
+  formatDate,
+  formatDateTime,
+  formatVND,
+  normalizeVietnamese,
+} from "@/lib/utils";
 import {
   Card,
   CardContent,
@@ -28,6 +34,7 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CurrencyInput } from "@/components/ui/currency-input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -57,10 +64,13 @@ interface CartItem {
   quantity: number;
 }
 
+const QUICK_CASH_AMOUNTS = [50_000, 100_000, 200_000, 500_000] as const;
+
 export function PosClient({
   initialMedicines,
   initialInvoices,
 }: PosClientProps) {
+  const router = useRouter();
   const [medicines, setMedicines] = useState<PosMedicineDTO[]>(initialMedicines);
   const [invoices, setInvoices] = useState<SaleInvoiceDTO[]>(initialInvoices);
 
@@ -69,31 +79,44 @@ export function PosClient({
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [customerName, setCustomerName] = useState("");
   const [note, setNote] = useState("");
+  const [customerPaid, setCustomerPaid] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
-  const [notice, setNotice] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
   const [viewingInvoice, setViewingInvoice] = useState<SaleInvoiceDTO | null>(
     null
   );
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const checkoutFormRef = useRef<HTMLFormElement | null>(null);
 
   const medicineMap = useMemo(
     () => new Map(medicines.map((m) => [m.id, m])),
     [medicines]
   );
 
+  const cartQtyMap = useMemo(
+    () => new Map(cart.map((c) => [c.medicineId, c.quantity])),
+    [cart]
+  );
+
+  const indexedMedicines = useMemo(
+    () =>
+      medicines.map((m) => ({
+        med: m,
+        searchBlob: normalizeVietnamese(
+          `${m.code} ${m.name} ${m.activeIngredient}`
+        ),
+      })),
+    [medicines]
+  );
+
   const filteredMedicines = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return medicines;
-    return medicines.filter(
-      (m) =>
-        m.code.toLowerCase().includes(q) ||
-        m.name.toLowerCase().includes(q) ||
-        m.activeIngredient.toLowerCase().includes(q)
-    );
-  }, [medicines, search]);
+    const nq = normalizeVietnamese(search);
+    if (!nq) return medicines;
+    return indexedMedicines
+      .filter((item) => item.searchBlob.includes(nq))
+      .map((item) => item.med);
+  }, [medicines, indexedMedicines, search]);
 
   const cartDetails = useMemo(() => {
     const today = getTodayDateOnlyUtc();
@@ -142,6 +165,47 @@ export function PosClient({
 
   const hasStockError = cartDetails.some((line) => Boolean(line.stockError));
 
+  const paidAmount = customerPaid ? Number(customerPaid) : 0;
+  const hasPaidInput = customerPaid.trim() !== "";
+  const changeAmount = hasPaidInput ? paidAmount - totalAmount : 0;
+
+  // Phím tắt tại quầy: F2 (tìm thuốc), F9 (thanh toán), Esc (đóng dialog / bỏ focus)
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "F2") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (e.key === "F9") {
+        e.preventDefault();
+        if (!viewingInvoice && !submitting && cart.length > 0 && !hasStockError) {
+          checkoutFormRef.current?.requestSubmit();
+        }
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (viewingInvoice) {
+          setViewingInvoice(null);
+          return;
+        }
+        if (document.activeElement === searchInputRef.current && search) {
+          setSearch("");
+          return;
+        }
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [viewingInvoice, submitting, cart.length, hasStockError, search]);
+
   function clearQtyDraft(medicineId: string) {
     setQtyDrafts((prev) => {
       if (!(medicineId in prev)) return prev;
@@ -152,12 +216,8 @@ export function PosClient({
   }
 
   function addToCart(med: PosMedicineDTO) {
-    setNotice(null);
     if (med.validStock <= 0) {
-      setNotice({
-        type: "error",
-        text: `Thuốc "${med.name}" hiện đã hết tồn kho khả dụng.`,
-      });
+      toast.error(`Thuốc "${med.name}" hiện đã hết tồn kho khả dụng.`);
       return;
     }
 
@@ -166,10 +226,9 @@ export function PosClient({
       const existing = prev.find((c) => c.medicineId === med.id);
       if (existing) {
         if (existing.quantity >= med.validStock) {
-          setNotice({
-            type: "error",
-            text: `Không thể thêm tiếp: "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng.`,
-          });
+          toast.error(
+            `Không thể thêm tiếp: "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng.`
+          );
           return prev;
         }
         return prev.map((c) =>
@@ -181,7 +240,6 @@ export function PosClient({
   }
 
   function updateCartQty(medicineId: string, nextQty: number) {
-    setNotice(null);
     const med = medicineMap.get(medicineId);
     if (!med) return;
 
@@ -193,10 +251,9 @@ export function PosClient({
     }
 
     if (nextQty > med.validStock) {
-      setNotice({
-        type: "error",
-        text: `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`,
-      });
+      toast.error(
+        `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`
+      );
       setCart((prev) =>
         prev.map((c) =>
           c.medicineId === medicineId ? { ...c, quantity: med.validStock } : c
@@ -213,7 +270,6 @@ export function PosClient({
   }
 
   function handleQtyInputChange(medicineId: string, rawValue: string) {
-    setNotice(null);
     const med = medicineMap.get(medicineId);
     if (!med) return;
 
@@ -231,11 +287,13 @@ export function PosClient({
     }
 
     if (parsed > med.validStock) {
-      setNotice({
-        type: "error",
-        text: `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`,
-      });
-      setQtyDrafts((prev) => ({ ...prev, [medicineId]: String(med.validStock) }));
+      toast.error(
+        `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`
+      );
+      setQtyDrafts((prev) => ({
+        ...prev,
+        [medicineId]: String(med.validStock),
+      }));
       setCart((prev) =>
         prev.map((c) =>
           c.medicineId === medicineId ? { ...c, quantity: med.validStock } : c
@@ -278,31 +336,55 @@ export function PosClient({
     setCart((prev) => prev.filter((c) => c.medicineId !== medicineId));
   }
 
+  function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const raw = search.trim();
+    if (!raw) return;
+
+    const exactCodeMatch = medicines.find(
+      (m) => m.code.toLowerCase() === raw.toLowerCase()
+    );
+    const target =
+      exactCodeMatch ??
+      (filteredMedicines.length === 1 ? filteredMedicines[0] : null);
+
+    if (target) {
+      addToCart(target);
+      setSearch("");
+    }
+  }
+
+  function preventEnterSubmit(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+    }
+  }
+
   async function refreshPosData() {
-    const res = await fetch("/api/sales", { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    setMedicines(data.medicines);
-    setInvoices(data.recentInvoices);
+    try {
+      const res = await fetch("/api/sales", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setMedicines(data.medicines);
+      setInvoices(data.recentInvoices);
+    } catch {
+      // Giữ nguyên dữ liệu hiện tại nếu refresh lỗi tạm thời
+    }
   }
 
   async function handleCheckout(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
 
     if (cart.length === 0) {
-      setNotice({
-        type: "error",
-        text: "Giỏ hàng đang trống. Vui lòng chọn ít nhất 1 loại thuốc.",
-      });
+      toast.error("Giỏ hàng đang trống. Vui lòng chọn ít nhất 1 loại thuốc.");
       return;
     }
 
     if (hasStockError) {
-      setNotice({
-        type: "error",
-        text: "Có mặt hàng vượt quá số lượng tồn kho khả dụng. Vui lòng điều chỉnh lại.",
-      });
+      toast.error(
+        "Có mặt hàng vượt quá số lượng tồn kho khả dụng. Vui lòng điều chỉnh lại."
+      );
       return;
     }
 
@@ -339,10 +421,7 @@ export function PosClient({
 
       const data = await res.json();
       if (!res.ok) {
-        setNotice({
-          type: "error",
-          text: data.error ?? "Không thể hoàn tất hóa đơn bán hàng.",
-        });
+        toast.error(data.error ?? "Không thể hoàn tất hóa đơn bán hàng.");
         await refreshPosData();
         return;
       }
@@ -351,17 +430,15 @@ export function PosClient({
       setQtyDrafts({});
       setCustomerName("");
       setNote("");
+      setCustomerPaid("");
       await refreshPosData();
+      router.refresh();
       setViewingInvoice(data.invoice);
-      setNotice({
-        type: "success",
-        text: `Đã lập hóa đơn ${data.invoice.code} và tự động trừ kho theo nguyên tắc FEFO.`,
-      });
+      toast.success(
+        `Đã lập hóa đơn ${data.invoice.code} và tự động trừ kho theo FEFO.`
+      );
     } catch {
-      setNotice({
-        type: "error",
-        text: "Không thể kết nối máy chủ. Vui lòng thử lại.",
-      });
+      toast.error("Không thể kết nối máy chủ. Vui lòng thử lại.");
     } finally {
       setSubmitting(false);
     }
@@ -370,382 +447,451 @@ export function PosClient({
   return (
     <div className="space-y-6">
       <div className="space-y-6 print:hidden">
-      {notice && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm ${
-            notice.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-700"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {notice.type === "success" ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span>{notice.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-xs underline cursor-pointer"
-          >
-            Đóng
-          </button>
-        </div>
-      )}
-
-      {/* Khu vực POS 2 cột */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Cột trái: Danh sách thuốc chọn bán */}
-        <Card className="lg:col-span-7">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Chọn thuốc</CardTitle>
-            <div className="relative pt-2">
-              <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 mt-1" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm mã, tên thuốc, hoạt chất..."
-                className="pl-9"
-              />
-            </div>
-          </CardHeader>
-
-          <CardContent className="pt-0">
-            <div className="divide-y divide-border max-h-[540px] overflow-y-auto pr-1">
-              {filteredMedicines.length === 0 ? (
-                <div className="py-10 text-center text-sm text-muted-foreground">
-                  Không tìm thấy thuốc phù hợp.
-                </div>
-              ) : (
-                filteredMedicines.map((med) => {
-                  const inCartQty =
-                    cart.find((c) => c.medicineId === med.id)?.quantity ?? 0;
-                  const nearestBatch = med.validBatches[0];
-                  const isOutOfStock = med.validStock <= 0;
-
-                  return (
-                    <div
-                      key={med.id}
-                      className="py-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono text-xs font-semibold text-primary">
-                            {med.code}
-                          </span>
-                          <span className="font-medium text-sm truncate">
-                            {med.name}
-                          </span>
-                          {inCartQty > 0 && (
-                            <Badge variant="default">
-                              Trong giỏ: {inCartQty}
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-xs text-muted-foreground truncate mt-0.5">
-                          {med.activeIngredient}
-                        </p>
-                        <div className="flex items-center gap-3 mt-1 text-xs flex-wrap">
-                          <span className="font-semibold text-foreground">
-                            {formatVND(med.sellPrice)} / {med.unit}
-                          </span>
-                          {isOutOfStock ? (
-                            <Badge variant="destructive">Hết hàng</Badge>
-                          ) : (
-                            <span
-                              className={
-                                med.validStock < med.minStock
-                                  ? "text-amber-700 font-medium"
-                                  : "text-emerald-700"
-                              }
-                            >
-                              Tồn khả dụng: {med.validStock} {med.unit}
-                            </span>
-                          )}
-                          {nearestBatch && (
-                            <span className="text-muted-foreground">
-                              Lô xuất tiếp: {nearestBatch.batchNumber} (HSD{" "}
-                              {formatDate(nearestBatch.expiryDate)})
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={inCartQty > 0 ? "secondary" : "outline"}
-                        disabled={isOutOfStock || inCartQty >= med.validStock}
-                        onClick={() => addToCart(med)}
-                        className="shrink-0"
-                      >
-                        <Plus className="h-4 w-4" />
-                        Thêm
-                      </Button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Cột phải: Giỏ hàng & Thanh toán FEFO */}
-        <Card className="lg:col-span-5 lg:sticky lg:top-20">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base flex items-center gap-2">
-                <ShoppingCart className="h-4 w-4 text-primary" />
-                Hóa đơn bán lẻ
-              </CardTitle>
-              {cart.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCart([]);
-                    setQtyDrafts({});
-                  }}
-                  className="text-xs text-muted-foreground hover:text-destructive cursor-pointer"
-                >
-                  Xóa giỏ
-                </button>
-              )}
-            </div>
-          </CardHeader>
-
-          <CardContent>
-            <form onSubmit={handleCheckout} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <Label htmlFor="pos-customer">Khách hàng</Label>
-                  <Input
-                    id="pos-customer"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Khách lẻ"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="pos-note">Ghi chú</Label>
-                  <Input
-                    id="pos-note"
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    placeholder="VD: Đơn bác sĩ kê..."
-                  />
-                </div>
+        {/* Khu vực POS 2 cột (tối ưu tablet md 6/6 và desktop lg 7/5) */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+          {/* Cột trái: Danh sách thuốc chọn bán */}
+          <Card className="md:col-span-6 lg:col-span-7">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="text-base">Chọn thuốc</CardTitle>
+                <span className="hidden sm:inline-block text-[11px] text-muted-foreground">
+                  Phím tắt: <kbd className="rounded border px-1 py-0.5 font-mono">F2</kbd> tìm •{" "}
+                  <kbd className="rounded border px-1 py-0.5 font-mono">F9</kbd> thanh toán
+                </span>
               </div>
+              <div className="relative mt-2">
+                <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  ref={searchInputRef}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={handleSearchKeyDown}
+                  placeholder="Tìm mã, tên thuốc, hoạt chất (gõ không dấu, Enter để thêm)..."
+                  className="pl-9"
+                />
+              </div>
+            </CardHeader>
 
-              {/* Danh sách mặt hàng trong giỏ */}
-              {cartDetails.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
-                  Chưa có thuốc nào trong hóa đơn.
-                  <br />
-                  Chọn thuốc ở danh sách bên trái để thêm vào giỏ.
-                </div>
-              ) : (
-                <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-                  {cartDetails.map((line) => (
-                    <div
-                      key={line.medicine.id}
-                      className="rounded-lg border border-border bg-muted/20 p-3 space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium leading-tight">
-                            {line.medicine.name}
+            <CardContent className="pt-0">
+              <div className="divide-y divide-border max-h-[540px] overflow-y-auto pr-1">
+                {filteredMedicines.length === 0 ? (
+                  <div className="py-10 text-center text-sm text-muted-foreground">
+                    Không tìm thấy thuốc phù hợp.
+                  </div>
+                ) : (
+                  filteredMedicines.map((med) => {
+                    const inCartQty = cartQtyMap.get(med.id) ?? 0;
+                    const nearestBatch = med.validBatches[0];
+                    const isOutOfStock = med.validStock <= 0;
+
+                    return (
+                      <div
+                        key={med.id}
+                        className="py-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono text-xs font-semibold text-primary">
+                              {med.code}
+                            </span>
+                            <span className="font-medium text-sm truncate">
+                              {med.name}
+                            </span>
+                            {inCartQty > 0 && (
+                              <Badge variant="default">
+                                Trong giỏ: {inCartQty}
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground truncate mt-0.5">
+                            {med.activeIngredient}
                           </p>
-                          <p className="text-xs text-muted-foreground">
-                            {formatVND(line.medicine.sellPrice)} /{" "}
-                            {line.medicine.unit} • Tồn:{" "}
-                            {line.medicine.validStock}
-                          </p>
+                          <div className="flex items-center gap-3 mt-1 text-xs flex-wrap">
+                            <span className="font-semibold text-foreground">
+                              {formatVND(med.sellPrice)} / {med.unit}
+                            </span>
+                            {isOutOfStock ? (
+                              <Badge variant="destructive">Hết hàng</Badge>
+                            ) : (
+                              <span
+                                className={
+                                  med.validStock < med.minStock
+                                    ? "text-amber-700 font-medium"
+                                    : "text-emerald-700"
+                                }
+                              >
+                                Tồn khả dụng: {med.validStock} {med.unit}
+                              </span>
+                            )}
+                            {nearestBatch && (
+                              <span className="text-muted-foreground">
+                                Lô xuất tiếp: {nearestBatch.batchNumber} (HSD{" "}
+                                {formatDate(nearestBatch.expiryDate)})
+                              </span>
+                            )}
+                          </div>
                         </div>
+
                         <Button
                           type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7 text-red-600 hover:bg-red-50 shrink-0"
-                          onClick={() => removeFromCart(line.medicine.id)}
-                          aria-label="Xóa khỏi giỏ"
+                          size="sm"
+                          variant={inCartQty > 0 ? "secondary" : "outline"}
+                          disabled={isOutOfStock || inCartQty >= med.validStock}
+                          onClick={() => addToCart(med)}
+                          className="shrink-0"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Plus className="h-4 w-4" />
+                          Thêm
                         </Button>
                       </div>
+                    );
+                  })
+                )}
+              </div>
+            </CardContent>
+          </Card>
 
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1">
+          {/* Cột phải: Giỏ hàng & Thanh toán FEFO */}
+          <Card className="md:col-span-6 lg:col-span-5 md:sticky md:top-20">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <ShoppingCart className="h-4 w-4 text-primary" />
+                  Hóa đơn bán lẻ
+                </CardTitle>
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCart([]);
+                      setQtyDrafts({});
+                      setCustomerPaid("");
+                    }}
+                    className="text-xs text-muted-foreground hover:text-destructive cursor-pointer"
+                  >
+                    Xóa giỏ
+                  </button>
+                )}
+              </div>
+            </CardHeader>
+
+            <CardContent>
+              <form
+                ref={checkoutFormRef}
+                onSubmit={handleCheckout}
+                className="space-y-4"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="pos-customer">Khách hàng</Label>
+                    <Input
+                      id="pos-customer"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      onKeyDown={preventEnterSubmit}
+                      placeholder="Khách lẻ"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="pos-note">Ghi chú</Label>
+                    <Input
+                      id="pos-note"
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      onKeyDown={preventEnterSubmit}
+                      placeholder="VD: Đơn bác sĩ kê..."
+                    />
+                  </div>
+                </div>
+
+                {/* Danh sách mặt hàng trong giỏ */}
+                {cartDetails.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
+                    Chưa có thuốc nào trong hóa đơn.
+                    <br />
+                    Chọn thuốc ở danh sách bên trái (hoặc nhấn F2) để thêm vào
+                    giỏ.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
+                    {cartDetails.map((line) => (
+                      <div
+                        key={line.medicine.id}
+                        className="rounded-lg border border-border bg-muted/20 p-3 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium leading-tight">
+                              {line.medicine.name}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {formatVND(line.medicine.sellPrice)} /{" "}
+                              {line.medicine.unit} • Tồn:{" "}
+                              {line.medicine.validStock}
+                            </p>
+                          </div>
                           <Button
                             type="button"
-                            variant="outline"
+                            variant="ghost"
                             size="icon"
-                            className="h-7 w-7"
-                            onClick={() =>
-                              updateCartQty(line.medicine.id, line.quantity - 1)
-                            }
+                            className="h-7 w-7 text-red-600 hover:bg-red-50 shrink-0"
+                            onClick={() => removeFromCart(line.medicine.id)}
+                            aria-label="Xóa khỏi giỏ"
                           >
-                            <Minus className="h-3.5 w-3.5" />
-                          </Button>
-                          <Input
-                            type="number"
-                            min={1}
-                            max={line.medicine.validStock}
-                            step={1}
-                            value={
-                              qtyDrafts[line.medicine.id] ??
-                              String(line.quantity)
-                            }
-                            onChange={(e) =>
-                              handleQtyInputChange(
-                                line.medicine.id,
-                                e.target.value
-                              )
-                            }
-                            onBlur={() => handleQtyInputBlur(line.medicine.id)}
-                            onWheel={(e) => e.currentTarget.blur()}
-                            className="h-7 w-16 text-center px-1 text-xs"
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            className="h-7 w-7"
-                            disabled={line.quantity >= line.medicine.validStock}
-                            onClick={() =>
-                              updateCartQty(line.medicine.id, line.quantity + 1)
-                            }
-                          >
-                            <Plus className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
 
-                        <span className="text-sm font-semibold">
-                          {formatVND(line.subtotal)}
-                        </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon"
+                              className="h-7 w-7"
+                              onClick={() =>
+                                updateCartQty(
+                                  line.medicine.id,
+                                  line.quantity - 1
+                                )
+                              }
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </Button>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={line.medicine.validStock}
+                              step={1}
+                              value={
+                                qtyDrafts[line.medicine.id] ??
+                                String(line.quantity)
+                              }
+                              onChange={(e) =>
+                                handleQtyInputChange(
+                                  line.medicine.id,
+                                  e.target.value
+                                )
+                              }
+                              onBlur={() =>
+                                handleQtyInputBlur(line.medicine.id)
+                              }
+                              onWheel={(e) => e.currentTarget.blur()}
+                              className="h-7 w-16 text-center px-1 text-xs"
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon"
+                              className="h-7 w-7"
+                              disabled={
+                                line.quantity >= line.medicine.validStock
+                              }
+                              onClick={() =>
+                                updateCartQty(
+                                  line.medicine.id,
+                                  line.quantity + 1
+                                )
+                              }
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+
+                          <span className="text-sm font-semibold">
+                            {formatVND(line.subtotal)}
+                          </span>
+                        </div>
+
+                        {/* Xem trước phân bổ lô FEFO */}
+                        {line.stockError ? (
+                          <p className="text-xs text-red-600 font-medium">
+                            {line.stockError}
+                          </p>
+                        ) : (
+                          <div className="rounded bg-secondary/60 px-2 py-1 text-[11px] text-secondary-foreground">
+                            <span className="font-semibold">FEFO: </span>
+                            {line.fefoAllocations
+                              .map(
+                                (a) =>
+                                  `${a.batchNumber} (${a.quantity} ${line.medicine.unit} - HSD ${formatDate(a.expiryDate)})`
+                              )
+                              .join(" → ")}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Tổng tiền, Khách đưa / Tiền thừa & Nút thanh toán */}
+                <div className="border-t border-border pt-3 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium text-muted-foreground">
+                      Tổng thanh toán
+                    </span>
+                    <span className="text-xl font-bold text-primary">
+                      {formatVND(totalAmount)}
+                    </span>
+                  </div>
+
+                  {cart.length > 0 && (
+                    <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label
+                          htmlFor="pos-customer-paid"
+                          className="text-xs flex items-center gap-1.5 shrink-0"
+                        >
+                          <Banknote className="h-3.5 w-3.5 text-emerald-700" />
+                          Khách đưa (tùy chọn)
+                        </Label>
+                        <CurrencyInput
+                          id="pos-customer-paid"
+                          value={customerPaid}
+                          onValueChange={setCustomerPaid}
+                          onKeyDown={preventEnterSubmit}
+                          placeholder="0"
+                          className="h-8 w-36 text-xs font-medium"
+                        />
                       </div>
 
-                      {/* Xem trước phân bổ lô FEFO */}
-                      {line.stockError ? (
-                        <p className="text-xs text-red-600 font-medium">
-                          {line.stockError}
-                        </p>
-                      ) : (
-                        <div className="rounded bg-secondary/60 px-2 py-1 text-[11px] text-secondary-foreground">
-                          <span className="font-semibold">FEFO: </span>
-                          {line.fefoAllocations
-                            .map(
-                              (a) =>
-                                `${a.batchNumber} (${a.quantity} ${line.medicine.unit} - HSD ${formatDate(a.expiryDate)})`
-                            )
-                            .join(" → ")}
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setCustomerPaid(String(totalAmount))}
+                          className="rounded border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted cursor-pointer"
+                        >
+                          Đủ
+                        </button>
+                        {QUICK_CASH_AMOUNTS.map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => setCustomerPaid(String(amt))}
+                            className="rounded border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted cursor-pointer"
+                          >
+                            {amt / 1000}k
+                          </button>
+                        ))}
+                        {hasPaidInput && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomerPaid("")}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground underline hover:text-foreground cursor-pointer"
+                          >
+                            Xóa
+                          </button>
+                        )}
+                      </div>
+
+                      {hasPaidInput && (
+                        <div className="flex items-center justify-between border-t border-border/70 pt-2 text-xs">
+                          <span className="text-muted-foreground">
+                            {changeAmount >= 0
+                              ? "Tiền thừa trả khách:"
+                              : "Khách còn thiếu:"}
+                          </span>
+                          <span
+                            className={`font-bold text-sm ${
+                              changeAmount >= 0
+                                ? "text-emerald-700"
+                                : "text-red-600"
+                            }`}
+                          >
+                            {formatVND(Math.abs(changeAmount))}
+                          </span>
                         </div>
                       )}
                     </div>
-                  ))}
-                </div>
-              )}
+                  )}
 
-              {/* Tổng tiền & Nút thanh toán */}
-              <div className="border-t border-border pt-3 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-muted-foreground">
-                    Tổng thanh toán
-                  </span>
-                  <span className="text-xl font-bold text-primary">
-                    {formatVND(totalAmount)}
-                  </span>
-                </div>
-
-                <Button
-                  type="submit"
-                  className="w-full"
-                  size="lg"
-                  disabled={submitting || cart.length === 0 || hasStockError}
-                >
-                  <Receipt className="h-4 w-4" />
-                  {submitting ? "Đang xử lý..." : "Thanh toán"}
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Bảng Hóa đơn bán lẻ gần đây */}
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base">Hóa đơn gần đây</CardTitle>
-            <Badge variant="secondary">{invoices.length} hóa đơn</Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Mã hóa đơn</TableHead>
-                <TableHead>Thời gian</TableHead>
-                <TableHead>Khách hàng</TableHead>
-                <TableHead className="text-right">Số dòng lô</TableHead>
-                <TableHead className="text-right">Tổng tiền</TableHead>
-                <TableHead className="text-right">Thao tác</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {invoices.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={6}
-                    className="h-24 text-center text-muted-foreground"
+                  <Button
+                    type="submit"
+                    className="w-full"
+                    size="lg"
+                    disabled={submitting || cart.length === 0 || hasStockError}
                   >
-                    Chưa có hóa đơn bán lẻ nào.
-                  </TableCell>
+                    <Receipt className="h-4 w-4" />
+                    {submitting ? "Đang xử lý..." : "Thanh toán (F9)"}
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Bảng Hóa đơn bán lẻ gần đây */}
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-base">Hóa đơn gần đây</CardTitle>
+              <Badge variant="secondary">{invoices.length} hóa đơn</Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Mã hóa đơn</TableHead>
+                  <TableHead>Thời gian</TableHead>
+                  <TableHead>Khách hàng</TableHead>
+                  <TableHead className="text-right">Số dòng lô</TableHead>
+                  <TableHead className="text-right">Tổng tiền</TableHead>
+                  <TableHead className="text-right">Thao tác</TableHead>
                 </TableRow>
-              ) : (
-                invoices.map((inv) => (
-                  <TableRow key={inv.id}>
-                    <TableCell className="font-mono text-xs font-semibold text-primary">
-                      {inv.code}
-                    </TableCell>
-                    <TableCell className="text-xs whitespace-nowrap">
-                      {formatDateTime(inv.saleDate)}
-                    </TableCell>
-                    <TableCell>
-                      <div className="text-sm font-medium">
-                        {inv.customerName}
-                      </div>
-                      {inv.note && (
-                        <div className="text-xs text-muted-foreground truncate max-w-xs">
-                          {inv.note}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right text-xs">
-                      {inv.items.length} dòng
-                    </TableCell>
-                    <TableCell className="text-right font-semibold text-sm whitespace-nowrap">
-                      {formatVND(inv.totalAmount)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setViewingInvoice(inv)}
-                      >
-                        <Eye className="h-4 w-4" />
-                        Chi tiết
-                      </Button>
+              </TableHeader>
+              <TableBody>
+                {invoices.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={6}
+                      className="h-24 text-center text-muted-foreground"
+                    >
+                      Chưa có hóa đơn bán lẻ nào.
                     </TableCell>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+                ) : (
+                  invoices.map((inv) => (
+                    <TableRow key={inv.id}>
+                      <TableCell className="font-mono text-xs font-semibold text-primary">
+                        {inv.code}
+                      </TableCell>
+                      <TableCell className="text-xs whitespace-nowrap">
+                        {formatDateTime(inv.saleDate)}
+                      </TableCell>
+                      <TableCell>
+                        <div className="text-sm font-medium">
+                          {inv.customerName}
+                        </div>
+                        {inv.note && (
+                          <div className="text-xs text-muted-foreground truncate max-w-xs">
+                            {inv.note}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right text-xs">
+                        {inv.items.length} dòng
+                      </TableCell>
+                      <TableCell className="text-right font-semibold text-sm whitespace-nowrap">
+                        {formatVND(inv.totalAmount)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setViewingInvoice(inv)}
+                        >
+                          <Eye className="h-4 w-4" />
+                          Chi tiết
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       </div>
 
       {/* Khu vực in hóa đơn chuyên biệt (khổ K80 / A5), chỉ hiển thị khi in */}
@@ -806,7 +952,10 @@ export function PosClient({
             </thead>
             <tbody>
               {viewingInvoice.items.map((item) => (
-                <tr key={item.id} className="border-b border-dashed border-black/40">
+                <tr
+                  key={item.id}
+                  className="border-b border-dashed border-black/40"
+                >
                   <td className="py-1 pr-2 align-top">
                     <div className="font-medium">{item.medicineName}</div>
                     <div className="text-[10px]">
@@ -843,6 +992,7 @@ export function PosClient({
       <Dialog
         open={Boolean(viewingInvoice)}
         onOpenChange={(open) => !open && setViewingInvoice(null)}
+        size="lg"
       >
         <DialogHeader onClose={() => setViewingInvoice(null)}>
           <DialogTitle>

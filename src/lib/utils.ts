@@ -21,3 +21,14 @@ export function formatDate(date: Date | string): string {
 export function formatDateTime(date: Date | string): string {
   return formatDateTimeVn(date);
 }
+
+/** Chuẩn hóa chuỗi tiếng Việt: bỏ dấu + chữ thường để tìm kiếm nhanh không dấu */
+export function normalizeVietnamese(str: string): string {
+  return str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase()
+    .trim();
+}

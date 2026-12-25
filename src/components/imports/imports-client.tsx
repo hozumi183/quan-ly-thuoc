@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import {
   Plus,
   Trash2,
   PackagePlus,
   Eye,
-  CheckCircle2,
-  AlertCircle,
   Calendar,
 } from "lucide-react";
 import type {
@@ -25,6 +25,8 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CurrencyInput } from "@/components/ui/currency-input";
+import { MedicineCombobox } from "@/components/ui/medicine-combobox";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { TransactionTypeBadge } from "@/components/ui/transaction-type-badge";
@@ -76,6 +78,7 @@ export function ImportsClient({
   initialSuppliers,
   medicines,
 }: ImportsClientProps) {
+  const router = useRouter();
   const [receipts, setReceipts] = useState<ImportReceiptDTO[]>(initialReceipts);
   const [suppliers, setSuppliers] = useState<SupplierDTO[]>(initialSuppliers);
 
@@ -87,13 +90,33 @@ export function ImportsClient({
   const [rows, setRows] = useState<DraftImportRow[]>([createEmptyRow()]);
 
   const [submitting, setSubmitting] = useState(false);
-  const [notice, setNotice] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<ImportReceiptDTO | null>(
     null
   );
+
+  // Cảnh báo beforeunload khi phiếu nhập đang nhập dở
+  const isDirty = useMemo(
+    () =>
+      note.trim().length > 0 ||
+      rows.length > 1 ||
+      rows.some(
+        (r) =>
+          Boolean(r.medicineId) ||
+          r.batchNumber.trim().length > 0 ||
+          Boolean(r.expiryDate)
+      ),
+    [note, rows]
+  );
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDirty]);
   const [receiptTypeFilter, setReceiptTypeFilter] = useState<
     "ALL" | "IMPORT" | "OPENING_AND_AUDIT"
   >("ALL");
@@ -155,44 +178,28 @@ export function ImportsClient({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
 
     if (!supplierName.trim()) {
-      setNotice({
-        type: "error",
-        text: "Vui lòng chọn hoặc nhập tên nhà cung cấp.",
-      });
+      toast.error("Vui lòng chọn hoặc nhập tên nhà cung cấp.");
       return;
     }
 
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
       if (!r.medicineId) {
-        setNotice({
-          type: "error",
-          text: `Dòng ${i + 1}: Vui lòng chọn mặt hàng thuốc.`,
-        });
+        toast.error(`Dòng ${i + 1}: Vui lòng chọn mặt hàng thuốc.`);
         return;
       }
       if (!r.batchNumber.trim()) {
-        setNotice({
-          type: "error",
-          text: `Dòng ${i + 1}: Số lô (Batch) là bắt buộc.`,
-        });
+        toast.error(`Dòng ${i + 1}: Số lô (Batch) là bắt buộc.`);
         return;
       }
       if (!r.expiryDate) {
-        setNotice({
-          type: "error",
-          text: `Dòng ${i + 1}: Hạn sử dụng (Expiry Date) là bắt buộc.`,
-        });
+        toast.error(`Dòng ${i + 1}: Hạn sử dụng (Expiry Date) là bắt buộc.`);
         return;
       }
       if ((Number(r.quantity) || 0) <= 0) {
-        setNotice({
-          type: "error",
-          text: `Dòng ${i + 1}: Số lượng nhập phải lớn hơn 0.`,
-        });
+        toast.error(`Dòng ${i + 1}: Số lượng nhập phải lớn hơn 0.`);
         return;
       }
     }
@@ -216,32 +223,26 @@ export function ImportsClient({
             batchNumber: r.batchNumber.trim().toUpperCase(),
             expiryDate: r.expiryDate,
             quantity: Number(r.quantity),
-            unitPrice: Number(r.unitPrice),
+            unitPrice: Number(r.unitPrice || 0),
           })),
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        setNotice({
-          type: "error",
-          text: data.error ?? "Không thể lưu phiếu nhập kho.",
-        });
+        toast.error(data.error ?? "Không thể lưu phiếu nhập kho.");
         return;
       }
 
       setRows([createEmptyRow()]);
       setNote("");
       await refreshData();
-      setNotice({
-        type: "success",
-        text: `Đã lưu phiếu nhập ${data.receipt.code} và tự động cộng dồn vào tồn kho.`,
-      });
+      router.refresh();
+      toast.success(
+        `Đã lưu phiếu nhập ${data.receipt.code} và tự động cộng dồn vào tồn kho.`
+      );
     } catch {
-      setNotice({
-        type: "error",
-        text: "Không thể kết nối máy chủ. Vui lòng thử lại.",
-      });
+      toast.error("Không thể kết nối máy chủ. Vui lòng thử lại.");
     } finally {
       setSubmitting(false);
     }
@@ -249,32 +250,6 @@ export function ImportsClient({
 
   return (
     <div className="space-y-6">
-      {notice && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm ${
-            notice.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-700"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {notice.type === "success" ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span>{notice.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-xs underline cursor-pointer"
-          >
-            Đóng
-          </button>
-        </div>
-      )}
-
       {/* Form Tạo phiếu nhập kho */}
       <Card>
         <CardHeader className="pb-3">
@@ -364,22 +339,14 @@ export function ImportsClient({
 
                       return (
                         <TableRow key={row.key}>
-                          <TableCell>
-                            <select
+                          <TableCell className="min-w-[240px]">
+                            <MedicineCombobox
+                              medicines={medicines}
                               value={row.medicineId}
-                              onChange={(e) =>
-                                handleMedicineChange(row.key, e.target.value)
+                              onChange={(medId) =>
+                                handleMedicineChange(row.key, medId)
                               }
-                              required
-                              className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            >
-                              <option value="">-- Chọn thuốc --</option>
-                              {medicines.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  [{m.code}] {m.name} ({m.unit})
-                                </option>
-                              ))}
-                            </select>
+                            />
                             {med && (
                               <p className="text-[11px] text-muted-foreground mt-1 truncate">
                                 {med.activeIngredient}
@@ -419,18 +386,16 @@ export function ImportsClient({
                               onChange={(e) =>
                                 updateRow(row.key, { quantity: e.target.value })
                               }
+                              onWheel={(e) => e.currentTarget.blur()}
                               required
                             />
                           </TableCell>
                           <TableCell>
-                            <Input
-                              type="number"
-                              min={0}
-                              step={1}
+                            <CurrencyInput
                               value={row.unitPrice}
-                              onChange={(e) =>
+                              onValueChange={(val) =>
                                 updateRow(row.key, {
-                                  unitPrice: e.target.value,
+                                  unitPrice: val,
                                 })
                               }
                               required
@@ -590,6 +555,7 @@ export function ImportsClient({
       <Dialog
         open={Boolean(viewingReceipt)}
         onOpenChange={(open) => !open && setViewingReceipt(null)}
+        size="lg"
       >
         <DialogHeader onClose={() => setViewingReceipt(null)}>
           <DialogTitle>

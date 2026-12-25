@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import {
   Plus,
   Search,
@@ -9,13 +11,12 @@ import {
   Trash2,
   RotateCcw,
   AlertCircle,
-  CheckCircle2,
 } from "lucide-react";
 import type {
   MedicineWithStockDTO,
   StockStatus,
 } from "@/lib/validations/medicine";
-import { formatDate, formatVND } from "@/lib/utils";
+import { formatDate, formatVND, normalizeVietnamese } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,6 +53,7 @@ export function MedicinesClient({
   initialSuggestedCode,
   isAdmin,
 }: MedicinesClientProps) {
+  const router = useRouter();
   const [medicines, setMedicines] =
     useState<MedicineWithStockDTO[]>(initialMedicines);
   const [suggestedCode, setSuggestedCode] = useState(initialSuggestedCode);
@@ -70,11 +72,6 @@ export function MedicinesClient({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
-  const [notice, setNotice] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
-
   async function refreshMedicines() {
     setLoading(true);
     try {
@@ -87,10 +84,7 @@ export function MedicinesClient({
       setMedicines(data.medicines);
       setSuggestedCode(data.nextSuggestedCode);
     } catch {
-      setNotice({
-        type: "error",
-        text: "Không thể làm mới danh sách thuốc.",
-      });
+      toast.error("Không thể làm mới danh sách thuốc.");
     } finally {
       setLoading(false);
     }
@@ -123,7 +117,7 @@ export function MedicinesClient({
   }, [medicines]);
 
   const filteredMedicines = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const nq = normalizeVietnamese(search);
     return medicines.filter((m) => {
       if (statusFilter === "inactive") {
         if (m.isActive) return false;
@@ -133,12 +127,10 @@ export function MedicinesClient({
           return false;
         }
       }
-      if (!q) return true;
-      return (
-        m.code.toLowerCase().includes(q) ||
-        m.name.toLowerCase().includes(q) ||
-        m.activeIngredient.toLowerCase().includes(q)
-      );
+      if (!nq) return true;
+      return normalizeVietnamese(
+        `${m.code} ${m.name} ${m.activeIngredient}`
+      ).includes(nq);
     });
   }, [medicines, search, statusFilter]);
 
@@ -169,10 +161,8 @@ export function MedicinesClient({
       setDeletingMedicine(null);
       setDeleteError(null);
       await refreshMedicines();
-      setNotice({
-        type: "success",
-        text: `Đã ngừng kinh doanh (xóa mềm) thuốc "${deletedName}".`,
-      });
+      router.refresh();
+      toast.success(`Đã ngừng kinh doanh (xóa mềm) thuốc "${deletedName}".`);
     } catch {
       setDeleteError("Lỗi kết nối khi xóa thuốc.");
     } finally {
@@ -181,7 +171,6 @@ export function MedicinesClient({
   }
 
   async function handleRestore(med: MedicineWithStockDTO) {
-    setNotice(null);
     setRestoringId(med.id);
     try {
       const res = await fetch(`/api/medicines/${med.id}/restore`, {
@@ -189,22 +178,14 @@ export function MedicinesClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        setNotice({
-          type: "error",
-          text: data.error ?? "Không thể khôi phục thuốc.",
-        });
+        toast.error(data.error ?? "Không thể khôi phục thuốc.");
         return;
       }
       await refreshMedicines();
-      setNotice({
-        type: "success",
-        text: `Đã khôi phục kinh doanh thuốc "${med.name}" (${med.code}).`,
-      });
+      router.refresh();
+      toast.success(`Đã khôi phục kinh doanh thuốc "${med.name}" (${med.code}).`);
     } catch {
-      setNotice({
-        type: "error",
-        text: "Lỗi kết nối khi khôi phục thuốc.",
-      });
+      toast.error("Lỗi kết nối khi khôi phục thuốc.");
     } finally {
       setRestoringId(null);
     }
@@ -228,32 +209,6 @@ export function MedicinesClient({
 
   return (
     <div className="space-y-4">
-      {notice && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm ${
-            notice.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-700"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {notice.type === "success" ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span>{notice.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-xs underline cursor-pointer"
-          >
-            Đóng
-          </button>
-        </div>
-      )}
-
       {/* Toolbar */}
       <Card>
         <CardContent className="p-4 space-y-3">
@@ -483,7 +438,8 @@ export function MedicinesClient({
         suggestedCode={suggestedCode}
         onSaved={async (msg) => {
           await refreshMedicines();
-          setNotice({ type: "success", text: msg });
+          router.refresh();
+          toast.success(msg);
         }}
       />
 
