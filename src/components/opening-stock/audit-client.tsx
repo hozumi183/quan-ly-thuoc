@@ -18,7 +18,6 @@ import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -334,17 +333,10 @@ export function AuditClient({
       <Card>
         <CardHeader className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <CardTitle className="text-base flex items-center gap-2">
-                <Scale className="h-4 w-4 text-amber-600" />
-                Kiểm kê thực tế &amp; Cân bằng kho (AUDIT)
-              </CardTitle>
-              <CardDescription>
-                Nhập số lượng thực tế đếm được trên kệ. Khi chốt, hệ thống chỉ
-                điều chỉnh các lô có chênh lệch ≠ 0 và ghi nhận loại Kiểm kê
-                điều chỉnh (không ảnh hưởng tiền Nhập hàng mới hay Doanh thu).
-              </CardDescription>
-            </div>
+            <CardTitle className="text-base flex items-center gap-2">
+              <Scale className="h-4 w-4 text-amber-600" />
+              Kiểm kê &amp; Cân bằng kho
+            </CardTitle>
             <Button
               type="button"
               variant="outline"
@@ -352,7 +344,7 @@ export function AuditClient({
               onClick={handleQuickFillSystemQty}
             >
               <CopyCheck className="h-4 w-4" />
-              Điền nhanh = tồn hệ thống
+              Điền = tồn web
             </Button>
           </div>
 
@@ -365,7 +357,7 @@ export function AuditClient({
                   id="audit-search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm theo mã thuốc, tên thuốc hoặc số lô..."
+                  placeholder="Tìm mã, tên thuốc, số lô..."
                   className="pl-9"
                 />
               </div>
@@ -602,7 +594,7 @@ export function AuditClient({
               onClick={handleOpenConfirm}
             >
               <Scale className="h-4 w-4" />
-              Chốt kiểm kê &amp; Cân bằng kho ({evaluation.diffCount})
+              Chốt kiểm kê ({evaluation.diffCount})
             </Button>
           </div>
         </CardContent>
@@ -610,16 +602,11 @@ export function AuditClient({
 
       {/* Lịch sử kiểm kê */}
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-base">
-                Lịch sử kiểm kê &amp; cân bằng kho
-              </CardTitle>
-              <CardDescription>
-                Hiển thị tối đa 30 phiên kiểm kê điều chỉnh gần nhất.
-              </CardDescription>
-            </div>
+            <CardTitle className="text-base">
+              Lịch sử kiểm kê
+            </CardTitle>
             <Badge variant="secondary">{audits.length} phiếu</Badge>
           </div>
         </CardHeader>

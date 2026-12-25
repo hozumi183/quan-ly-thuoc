@@ -19,7 +19,6 @@ import { formatDate, formatVND } from "@/lib/utils";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -285,19 +284,11 @@ export function ImportsClient({
 
       {/* Form Tạo phiếu nhập kho */}
       <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div>
-              <CardTitle className="text-base flex items-center gap-2">
-                <PackagePlus className="h-4 w-4 text-primary" />
-                Lập phiếu nhập kho mới
-              </CardTitle>
-              <CardDescription>
-                Bắt buộc nhập Số lô (Batch) và Hạn sử dụng cho từng mặt hàng.
-                Khi lưu, hệ thống tự động cộng dồn vào lô tồn kho tương ứng.
-              </CardDescription>
-            </div>
-          </div>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <PackagePlus className="h-4 w-4 text-primary" />
+            Lập phiếu nhập kho
+          </CardTitle>
         </CardHeader>
 
         <CardContent>
@@ -489,9 +480,7 @@ export function ImportsClient({
 
               <Button type="submit" disabled={submitting} size="lg">
                 <PackagePlus className="h-4 w-4" />
-                {submitting
-                  ? "Đang lưu phiếu nhập..."
-                  : "Lưu phiếu nhập & Cộng tồn kho"}
+                {submitting ? "Đang lưu..." : "Lưu phiếu nhập"}
               </Button>
             </div>
           </form>
@@ -500,17 +489,11 @@ export function ImportsClient({
 
       {/* Danh sách phiếu nhập gần đây */}
       <Card>
-        <CardHeader className="space-y-3">
+        <CardHeader className="space-y-3 pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <div>
-              <CardTitle className="text-base">
-                Lịch sử phiếu nhập kho &amp; tồn đầu kỳ
-              </CardTitle>
-              <CardDescription>
-                Hiển thị tối đa 60 phiếu mới nhất, phân biệt rõ hàng nhập mới và
-                tồn đầu kỳ / kiểm kê.
-              </CardDescription>
-            </div>
+            <CardTitle className="text-base">
+              Lịch sử phiếu nhập
+            </CardTitle>
             <Badge variant="secondary">{filteredReceipts.length} phiếu</Badge>
           </div>
 

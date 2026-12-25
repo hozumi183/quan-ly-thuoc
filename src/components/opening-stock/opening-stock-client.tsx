@@ -30,7 +30,6 @@ import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -416,7 +415,7 @@ export function OpeningStockClient({
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                Mã thuốc &amp; Lô tồn đầu kỳ
+                Mã thuốc &amp; Lô
               </CardTitle>
               <Layers className="h-4 w-4 text-violet-600" />
             </CardHeader>
@@ -424,19 +423,16 @@ export function OpeningStockClient({
               <div className="text-2xl font-bold">
                 {report.overallSummary.medicineCount}{" "}
                 <span className="text-sm font-normal text-muted-foreground">
-                  mã thuốc
+                  mã • {report.overallSummary.batchCount} lô
                 </span>
               </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Trên {report.overallSummary.batchCount} lô tồn đầu kỳ
-              </p>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                Tổng số lượng tồn đầu kỳ
+                Tổng SL đầu kỳ
               </CardTitle>
               <Package className="h-4 w-4 text-primary" />
             </CardHeader>
@@ -444,16 +440,13 @@ export function OpeningStockClient({
               <div className="text-2xl font-bold">
                 {report.overallSummary.totalQty.toLocaleString("vi-VN")}
               </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Tổng đơn vị đã nhập đầu kỳ
-              </p>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                Tổng giá trị vốn tồn đầu kỳ
+                Tổng vốn đầu kỳ
               </CardTitle>
               <Wallet className="h-4 w-4 text-violet-600" />
             </CardHeader>
@@ -461,9 +454,6 @@ export function OpeningStockClient({
               <div className="text-2xl font-bold text-violet-700">
                 {formatVND(report.overallSummary.totalValue)}
               </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Không cộng vào chi phí Nhập hàng mới
-              </p>
             </CardContent>
           </Card>
         </div>
@@ -471,15 +461,9 @@ export function OpeningStockClient({
         <Card>
           <CardHeader className="space-y-3 pb-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <CardTitle className="text-base">
-                  Danh sách Check / Đối chiếu Tồn đầu kỳ
-                </CardTitle>
-                <CardDescription>
-                  Chi tiết từng lô thuốc đã nhập với loại phiếu Tồn đầu kỳ để
-                  kiểm tra &amp; đối chiếu sổ sách cuối năm.
-                </CardDescription>
-              </div>
+              <CardTitle className="text-base">
+                Đối chiếu Tồn đầu kỳ
+              </CardTitle>
               <Button
                 type="button"
                 variant="secondary"
@@ -488,7 +472,7 @@ export function OpeningStockClient({
                 disabled={filteredCheckRows.length === 0}
               >
                 <FileSpreadsheet className="h-4 w-4" />
-                Xuất báo cáo Tồn đầu kỳ (.xlsx)
+                Xuất Excel
               </Button>
             </div>
 
@@ -498,7 +482,7 @@ export function OpeningStockClient({
                 <Input
                   value={checkSearch}
                   onChange={(e) => setCheckSearch(e.target.value)}
-                  placeholder="Tìm theo mã thuốc, tên thuốc, số lô hoặc mã phiếu..."
+                  placeholder="Tìm mã, tên thuốc, số lô..."
                   className="pl-9"
                 />
               </div>
@@ -640,18 +624,11 @@ export function OpeningStockClient({
 
       {/* 2. Khối nhập nhanh từ Excel */}
       <Card>
-        <CardHeader className="pb-3">
+        <CardHeader className="py-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <CardTitle className="text-base">
-                Nhập tồn đầu kỳ hàng loạt từ Excel (.xlsx)
-              </CardTitle>
-              <CardDescription>
-                Tải file mẫu, điền danh sách tồn đầu kỳ rồi tải lên 1 lần. Mã
-                thuốc chưa có sẽ tự động tạo mới; mã thuốc từng xóa mềm sẽ tự
-                động khôi phục rồi cộng dồn vào đúng Lô + HSD.
-              </CardDescription>
-            </div>
+            <CardTitle className="text-base">
+              Nhập tồn đầu kỳ từ Excel (.xlsx)
+            </CardTitle>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <Button
                 type="button"
@@ -662,7 +639,7 @@ export function OpeningStockClient({
                 }}
               >
                 <Download className="h-4 w-4" />
-                Tải file Excel mẫu
+                Tải mẫu Excel
               </Button>
 
               <input
@@ -680,7 +657,7 @@ export function OpeningStockClient({
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload className="h-4 w-4" />
-                {uploading ? "Đang xử lý Excel..." : "Nhập từ Excel (.xlsx)"}
+                {uploading ? "Đang xử lý..." : "Nhập Excel"}
               </Button>
             </div>
           </div>
@@ -689,15 +666,11 @@ export function OpeningStockClient({
 
       {/* 3. Form nhập nhanh nhiều dòng trực tiếp */}
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">
             <ClipboardCheck className="h-4 w-4 text-primary" />
-            Lập phiếu Nhập tồn đầu kỳ
+            Nhập tồn đầu kỳ trực tiếp
           </CardTitle>
-          <CardDescription>
-            Ghi nhận số lượng tồn đầu kỳ theo từng Lô + HSD. Dữ liệu sẽ được
-            cộng dồn vào kho để POS bán theo nguyên tắc FEFO bình thường.
-          </CardDescription>
         </CardHeader>
 
         <CardContent>
@@ -877,7 +850,7 @@ export function OpeningStockClient({
 
               <Button type="submit" disabled={submitting} size="lg">
                 <ClipboardCheck className="h-4 w-4" />
-                {submitting ? "Đang lưu phiếu..." : "Lưu phiếu tồn đầu kỳ"}
+                {submitting ? "Đang lưu..." : "Lưu phiếu"}
               </Button>
             </div>
           </form>
@@ -886,16 +859,11 @@ export function OpeningStockClient({
 
       {/* 4. Lịch sử phiếu Tồn đầu kỳ */}
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-base">
-                Phiếu Tồn đầu kỳ gần đây
-              </CardTitle>
-              <CardDescription>
-                Danh sách các đợt nhập tồn đầu kỳ đã ghi nhận.
-              </CardDescription>
-            </div>
+            <CardTitle className="text-base">
+              Phiếu Tồn đầu kỳ gần đây
+            </CardTitle>
             <Badge variant="secondary">{receipts.length} phiếu</Badge>
           </div>
         </CardHeader>

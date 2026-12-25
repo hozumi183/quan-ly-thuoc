@@ -8,7 +8,6 @@ import {
 import {
   Dialog,
   DialogBody,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -116,13 +115,8 @@ export function MedicineFormDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogHeader onClose={() => onOpenChange(false)}>
         <DialogTitle>
-          {isEditing ? "Chỉnh sửa thông tin thuốc" : "Thêm thuốc mới vào danh mục"}
+          {isEditing ? "Sửa thuốc" : "Thêm thuốc mới"}
         </DialogTitle>
-        <DialogDescription>
-          {isEditing
-            ? "Cập nhật thông tin danh mục, giá tham khảo và ngưỡng cảnh báo tồn kho."
-            : "Tạo mặt hàng thuốc mới. Số lượng tồn kho sẽ được cộng khi lập Phiếu nhập kho."}
-        </DialogDescription>
       </DialogHeader>
 
       <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">

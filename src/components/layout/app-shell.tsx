@@ -21,37 +21,31 @@ const NAV_ITEMS = [
   {
     href: "/",
     label: "Tổng quan",
-    description: "Dashboard & cảnh báo tồn kho",
     icon: LayoutDashboard,
   },
   {
     href: "/medicines",
     label: "Danh mục thuốc",
-    description: "Quản lý thuốc & lô tồn kho",
     icon: Pill,
   },
   {
     href: "/imports",
     label: "Nhập kho",
-    description: "Lập phiếu nhập theo lô & HSD",
     icon: PackagePlus,
   },
   {
     href: "/opening-stock",
     label: "Kiểm kê / Tồn đầu kỳ",
-    description: "Tồn đầu kỳ, đối chiếu & cân bằng kho",
     icon: ClipboardCheck,
   },
   {
     href: "/pos",
     label: "Bán hàng (POS)",
-    description: "Xuất bán tự động theo FEFO",
     icon: ShoppingCart,
   },
   {
     href: "/transactions",
     label: "Lịch sử giao dịch",
-    description: "Tra cứu nhập/xuất & xuất file",
     icon: History,
   },
 ];
@@ -146,16 +140,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-
-        {/* Footer info */}
-        <div className="p-4 border-t border-border">
-          <div className="rounded-lg bg-secondary/70 p-3 text-xs text-secondary-foreground">
-            <p className="font-semibold">Nguyên tắc xuất kho: FEFO</p>
-            <p className="mt-0.5 text-muted-foreground">
-              Tự động ưu tiên lô hết hạn trước và chặn bán lô quá hạn.
-            </p>
-          </div>
-        </div>
       </aside>
 
       {/* Main Content */}
@@ -176,9 +160,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <h1 className="text-base lg:text-lg font-semibold truncate">
                 {currentNav.label}
               </h1>
-              <p className="text-xs text-muted-foreground hidden sm:block truncate">
-                {currentNav.description}
-              </p>
             </div>
           </div>
 

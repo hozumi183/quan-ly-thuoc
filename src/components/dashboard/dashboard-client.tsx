@@ -18,7 +18,6 @@ import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -73,7 +72,7 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
           <CardContent>
             <div className="text-2xl font-bold">{kpis.totalMedicines}</div>
             <p className="text-xs text-muted-foreground mt-1">
-              {kpis.activeBatchesCount} lô còn hạn đang tồn kho
+              {kpis.activeBatchesCount} lô đang tồn
             </p>
           </CardContent>
         </Card>
@@ -90,7 +89,7 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
               {formatVND(kpis.todayRevenue)}
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              {kpis.todayInvoiceCount} hóa đơn bán lẻ trong ngày
+              {kpis.todayInvoiceCount} hóa đơn
             </p>
           </CardContent>
         </Card>
@@ -107,7 +106,7 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
               {formatVND(kpis.monthRevenue)}
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              {kpis.monthInvoiceCount} hóa đơn từ đầu tháng
+              {kpis.monthInvoiceCount} hóa đơn
             </p>
           </CardContent>
         </Card>
@@ -133,8 +132,8 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
             </div>
             <p className="text-xs text-muted-foreground mt-1">
               {kpis.expiredBatchesCount > 0
-                ? `${kpis.expiredBatchesCount} lô đã quá hạn (đang bị chặn bán)`
-                : "Không có lô quá hạn tồn kho"}
+                ? `${kpis.expiredBatchesCount} lô quá hạn`
+                : "Không có lô quá hạn"}
             </p>
           </CardContent>
         </Card>
@@ -145,22 +144,17 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
         <Card className="lg:col-span-7">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
-              <div>
-                <CardTitle className="text-base">
-                  Doanh thu bán hàng &amp; Giá trị nhập hàng mới (7 ngày gần nhất)
-                </CardTitle>
-                <CardDescription>
-                  So sánh doanh thu bán lẻ và chi phí nhập hàng mới (không gồm tồn đầu kỳ / kiểm kê).
-                </CardDescription>
-              </div>
+              <CardTitle className="text-base">
+                Doanh thu &amp; Nhập mới (7 ngày)
+              </CardTitle>
               <div className="flex items-center gap-3 text-xs">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-xs bg-primary" />
-                  Doanh thu bán
+                  Doanh thu
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" />
-                  Giá trị nhập hàng mới
+                  Nhập mới
                 </span>
               </div>
             </div>
@@ -207,10 +201,7 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
         <Card className="lg:col-span-5">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
-              <div>
-                <CardTitle className="text-base">Biến động kho gần đây</CardTitle>
-                <CardDescription>6 giao dịch nhập/xuất mới nhất.</CardDescription>
-              </div>
+              <CardTitle className="text-base">Biến động gần đây</CardTitle>
               <Link href="/transactions">
                 <Button variant="ghost" size="sm">
                   Tất cả <ArrowRight className="h-3.5 w-3.5" />
@@ -297,19 +288,14 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
         <Card>
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <CardTitle className="text-base flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 text-amber-600" />
-                  Thuốc sắp hết hàng
-                </CardTitle>
-                <CardDescription>
-                  Các mặt hàng có tồn khả dụng thấp hơn ngưỡng tối thiểu.
-                </CardDescription>
-              </div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-600" />
+                Thuốc sắp hết hàng
+              </CardTitle>
               <Link href="/imports">
                 <Button variant="outline" size="sm">
                   <PackagePlus className="h-4 w-4" />
-                  Nhập hàng ngay
+                  Nhập hàng
                 </Button>
               </Link>
             </div>
@@ -370,15 +356,10 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
         <Card>
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-red-600" />
-                  Lô thuốc sắp hết hạn
-                </CardTitle>
-                <CardDescription>
-                  Theo dõi các lô còn tồn cần ưu tiên xuất FEFO hoặc xử lý hủy.
-                </CardDescription>
-              </div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <Clock className="h-4 w-4 text-red-600" />
+                Lô sắp hết hạn
+              </CardTitle>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"

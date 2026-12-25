@@ -206,7 +206,7 @@ export function MedicinesClient({
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm theo mã thuốc, tên thuốc hoặc hoạt chất..."
+                placeholder="Tìm mã, tên thuốc, hoạt chất..."
                 className="pl-9"
               />
             </div>

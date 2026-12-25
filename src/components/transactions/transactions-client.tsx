@@ -180,10 +180,10 @@ export function TransactionsClient({
             <div className="flex flex-wrap gap-2">
               {(
                 [
-                  { key: "ALL", label: "Tất cả giao dịch" },
-                  { key: "IMPORT", label: "Nhập hàng mới" },
+                  { key: "ALL", label: "Tất cả" },
+                  { key: "IMPORT", label: "Nhập mới" },
                   { key: "OPENING_STOCK", label: "Tồn đầu kỳ" },
-                  { key: "AUDIT", label: "Kiểm kê điều chỉnh" },
+                  { key: "AUDIT", label: "Kiểm kê" },
                   { key: "EXPORT", label: "Xuất bán" },
                 ] as { key: TypeFilter; label: string }[]
               ).map((tab) => {
@@ -217,7 +217,7 @@ export function TransactionsClient({
                 disabled={loading}
               >
                 <Download className="h-4 w-4" />
-                Xuất CSV Nhập kho
+                CSV Nhập
               </Button>
               <Button
                 type="button"
@@ -227,7 +227,7 @@ export function TransactionsClient({
                 disabled={loading}
               >
                 <Download className="h-4 w-4" />
-                Xuất CSV Xuất bán
+                CSV Xuất
               </Button>
               <Button
                 type="button"
@@ -237,7 +237,7 @@ export function TransactionsClient({
                 disabled={loading}
               >
                 <FileSpreadsheet className="h-4 w-4" />
-                Xuất Excel (.xlsx)
+                Excel (.xlsx)
               </Button>
             </div>
           </div>
@@ -267,39 +267,30 @@ export function TransactionsClient({
         <Card>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground">
-              Tổng tiền Nhập hàng mới
+              Nhập hàng mới
             </p>
             <p className="text-xl font-bold text-blue-700 mt-1">
               {formatVND(summary.totalImportAmount)}
             </p>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              Chỉ tính phiếu nhập từ NCC
-            </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground">
-              Giá trị Tồn đầu kỳ
+              Tồn đầu kỳ
             </p>
             <p className="text-xl font-bold text-violet-700 mt-1">
               {formatVND(summary.totalOpeningAmount)}
             </p>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              Tách biệt khỏi chi phí nhập mới
-            </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground">
-              Tổng giá trị Xuất bán
+              Xuất bán
             </p>
             <p className="text-xl font-bold text-primary mt-1">
               {formatVND(summary.totalExportAmount)}
-            </p>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              Doanh thu bán lẻ (POS)
             </p>
           </CardContent>
         </Card>

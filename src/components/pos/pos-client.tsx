@@ -22,7 +22,6 @@ import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -306,17 +305,13 @@ export function PosClient({
         {/* Cột trái: Danh sách thuốc chọn bán */}
         <Card className="lg:col-span-7">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">Chọn thuốc bán lẻ</CardTitle>
-            <CardDescription>
-              Chỉ hiển thị số tồn còn hạn sử dụng. Lô hết hạn tự động bị chặn
-              xuất bán.
-            </CardDescription>
+            <CardTitle className="text-base">Chọn thuốc</CardTitle>
             <div className="relative pt-2">
               <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 mt-1" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm nhanh theo mã thuốc, tên thuốc hoặc hoạt chất..."
+                placeholder="Tìm mã, tên thuốc, hoạt chất..."
                 className="pl-9"
               />
             </div>
@@ -420,9 +415,6 @@ export function PosClient({
                 </button>
               )}
             </div>
-            <CardDescription>
-              Hệ thống tự động chọn lô hết hạn gần nhất (FEFO) khi xuất bán.
-            </CardDescription>
           </CardHeader>
 
           <CardContent>
@@ -537,7 +529,7 @@ export function PosClient({
                         </p>
                       ) : (
                         <div className="rounded bg-secondary/60 px-2 py-1 text-[11px] text-secondary-foreground">
-                          <span className="font-semibold">Dự kiến FEFO: </span>
+                          <span className="font-semibold">FEFO: </span>
                           {line.fefoAllocations
                             .map(
                               (a) =>
@@ -569,9 +561,7 @@ export function PosClient({
                   disabled={submitting || cart.length === 0 || hasStockError}
                 >
                   <Receipt className="h-4 w-4" />
-                  {submitting
-                    ? "Đang xử lý xuất kho FEFO..."
-                    : "Thanh toán & Xuất kho (FEFO)"}
+                  {submitting ? "Đang xử lý..." : "Thanh toán"}
                 </Button>
               </div>
             </form>
@@ -581,15 +571,9 @@ export function PosClient({
 
       {/* Bảng Hóa đơn bán lẻ gần đây */}
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-base">Hóa đơn bán lẻ gần đây</CardTitle>
-              <CardDescription>
-                Hiển thị 30 hóa đơn mới nhất kèm truy vết lô thuốc đã xuất theo
-                FEFO.
-              </CardDescription>
-            </div>
+            <CardTitle className="text-base">Hóa đơn gần đây</CardTitle>
             <Badge variant="secondary">{invoices.length} hóa đơn</Badge>
           </div>
         </CardHeader>

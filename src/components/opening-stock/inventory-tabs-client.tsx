@@ -52,7 +52,7 @@ export function InventoryTabsClient({
           }`}
         >
           <ClipboardCheck className="h-4 w-4" />
-          Tồn đầu kỳ &amp; Đối chiếu
+          Tồn đầu kỳ
         </button>
 
         <button
@@ -65,7 +65,7 @@ export function InventoryTabsClient({
           }`}
         >
           <Scale className="h-4 w-4" />
-          Kiểm kê thực tế (Cân bằng kho)
+          Kiểm kê kho
         </button>
       </div>
 
