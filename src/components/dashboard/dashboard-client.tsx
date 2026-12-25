@@ -23,6 +23,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { TransactionTypeBadge } from "@/components/ui/transaction-type-badge";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -146,10 +147,10 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div>
                 <CardTitle className="text-base">
-                  Doanh thu bán hàng &amp; Nhập kho (7 ngày gần nhất)
+                  Doanh thu bán hàng &amp; Giá trị nhập hàng mới (7 ngày gần nhất)
                 </CardTitle>
                 <CardDescription>
-                  So sánh giá trị xuất bán lẻ và nhập kho theo từng ngày.
+                  So sánh doanh thu bán lẻ và chi phí nhập hàng mới (không gồm tồn đầu kỳ / kiểm kê).
                 </CardDescription>
               </div>
               <div className="flex items-center gap-3 text-xs">
@@ -159,7 +160,7 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" />
-                  Giá trị nhập
+                  Giá trị nhập hàng mới
                 </span>
               </div>
             </div>
@@ -190,7 +191,7 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
                         style={{
                           height: `${point.importAmount > 0 ? Math.max(impPct, 6) : 2}%`,
                         }}
-                        title={`Ngày ${point.label} — Nhập kho: ${formatVND(point.importAmount)}`}
+                        title={`Ngày ${point.label} — Giá trị nhập hàng mới: ${formatVND(point.importAmount)}`}
                       />
                     </div>
                     <span className="text-[11px] text-muted-foreground font-medium">
@@ -225,7 +226,16 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
             ) : (
               <div className="divide-y divide-border">
                 {recentActivities.map((act) => {
-                  const isImport = act.type === "IMPORT";
+                  const isExport = act.type === "EXPORT";
+                  const iconStyle =
+                    act.type === "EXPORT"
+                      ? "bg-sky-100 text-sky-700"
+                      : act.type === "OPENING_STOCK"
+                        ? "bg-violet-100 text-violet-700"
+                        : act.type === "AUDIT"
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-blue-100 text-blue-700";
+
                   return (
                     <div
                       key={act.id}
@@ -233,22 +243,24 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div
-                          className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
-                            isImport
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-sky-100 text-sky-700"
-                          }`}
+                          className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${iconStyle}`}
                         >
-                          {isImport ? (
-                            <ArrowDownLeft className="h-4 w-4" />
-                          ) : (
+                          {isExport ? (
                             <ArrowUpRight className="h-4 w-4" />
+                          ) : (
+                            <ArrowDownLeft className="h-4 w-4" />
                           )}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-medium truncate">
-                            {act.medicineName}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-medium truncate">
+                              {act.medicineName}
+                            </p>
+                            <TransactionTypeBadge
+                              type={act.type}
+                              className="text-[10px] px-1.5 py-0"
+                            />
+                          </div>
                           <p className="text-[11px] text-muted-foreground truncate">
                             <span className="font-mono">{act.referenceCode}</span>{" "}
                             • Lô {act.batchNumber}
@@ -258,7 +270,9 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
                       <div className="text-right shrink-0">
                         <p
                           className={`text-xs font-semibold ${
-                            isImport ? "text-emerald-700" : "text-sky-700"
+                            act.quantityChange > 0
+                              ? "text-emerald-700"
+                              : "text-red-600"
                           }`}
                         >
                           {act.quantityChange > 0 ? "+" : ""}

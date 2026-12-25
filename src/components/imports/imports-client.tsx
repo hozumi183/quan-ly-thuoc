@@ -10,11 +10,10 @@ import {
   AlertCircle,
   Calendar,
 } from "lucide-react";
-import {
-  RECEIPT_TYPE_LABELS,
-  type ImportReceiptDTO,
-  type MedicineOptionDTO,
-  type SupplierDTO,
+import type {
+  ImportReceiptDTO,
+  MedicineOptionDTO,
+  SupplierDTO,
 } from "@/lib/validations/import";
 import { formatDate, formatVND } from "@/lib/utils";
 import {
@@ -28,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { TransactionTypeBadge } from "@/components/ui/transaction-type-badge";
 import {
   Table,
   TableBody,
@@ -570,19 +570,7 @@ export function ImportsClient({
                       {r.code}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
-                      {r.type === "IMPORT" ? (
-                        <Badge variant="success">
-                          {RECEIPT_TYPE_LABELS[r.type]}
-                        </Badge>
-                      ) : r.type === "OPENING_STOCK" ? (
-                        <Badge variant="secondary">
-                          {RECEIPT_TYPE_LABELS[r.type]}
-                        </Badge>
-                      ) : (
-                        <Badge variant="warning">
-                          {RECEIPT_TYPE_LABELS[r.type]}
-                        </Badge>
-                      )}
+                      <TransactionTypeBadge type={r.type} />
                     </TableCell>
                     <TableCell className="text-xs whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">

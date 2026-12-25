@@ -3,10 +3,13 @@ import { z } from "zod";
 export const RECEIPT_TYPES = ["IMPORT", "OPENING_STOCK", "AUDIT"] as const;
 export type ImportReceiptType = (typeof RECEIPT_TYPES)[number];
 
+export const CREATABLE_RECEIPT_TYPES = ["IMPORT", "OPENING_STOCK"] as const;
+export type CreatableReceiptType = (typeof CREATABLE_RECEIPT_TYPES)[number];
+
 export const RECEIPT_TYPE_LABELS: Record<ImportReceiptType, string> = {
   IMPORT: "Nhập hàng mới",
   OPENING_STOCK: "Tồn đầu kỳ",
-  AUDIT: "Điều chỉnh kiểm kê",
+  AUDIT: "Kiểm kê điều chỉnh",
 };
 
 export const importItemInputSchema = z.object({
@@ -31,35 +34,37 @@ export const importItemInputSchema = z.object({
     .min(0, "Giá nhập không được âm"),
 });
 
-export const createImportReceiptSchema = z.object({
-  type: z.enum(RECEIPT_TYPES).optional().default("IMPORT"),
-  supplierId: z.string().optional().nullable(),
-  supplierName: z
-    .string()
-    .trim()
-    .max(150, "Tên nhà cung cấp quá dài")
-    .optional()
-    .default(""),
-  importDate: z.string().optional(),
-  note: z.string().trim().max(500).optional().nullable(),
-  items: z
-    .array(importItemInputSchema)
-    .min(1, "Phiếu nhập phải có ít nhất 1 dòng thuốc"),
-}).superRefine((data, ctx) => {
-  if (data.type === "IMPORT" && data.supplierName.trim().length < 2) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["supplierName"],
-      message: "Vui lòng chọn hoặc nhập tên nhà cung cấp",
-    });
-  }
-});
+export const createImportReceiptSchema = z
+  .object({
+    type: z.enum(CREATABLE_RECEIPT_TYPES).optional().default("IMPORT"),
+    supplierId: z.string().optional().nullable(),
+    supplierName: z
+      .string()
+      .trim()
+      .max(150, "Tên nhà cung cấp quá dài")
+      .optional()
+      .default(""),
+    importDate: z.string().optional(),
+    note: z.string().trim().max(500).optional().nullable(),
+    items: z
+      .array(importItemInputSchema)
+      .min(1, "Phiếu nhập phải có ít nhất 1 dòng thuốc"),
+  })
+  .superRefine((data, ctx) => {
+    if (data.type === "IMPORT" && data.supplierName.trim().length < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["supplierName"],
+        message: "Vui lòng chọn hoặc nhập tên nhà cung cấp",
+      });
+    }
+  });
 
 export type CreateImportReceiptInput = Omit<
   z.infer<typeof createImportReceiptSchema>,
   "type" | "supplierName"
 > & {
-  type?: ImportReceiptType;
+  type?: CreatableReceiptType;
   supplierName?: string;
 };
 

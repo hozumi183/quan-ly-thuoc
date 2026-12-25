@@ -39,7 +39,7 @@ const NAV_ITEMS = [
   {
     href: "/opening-stock",
     label: "Kiểm kê / Tồn đầu kỳ",
-    description: "Nhập tồn đầu kỳ, kiểm kê & import Excel",
+    description: "Tồn đầu kỳ, đối chiếu & cân bằng kho",
     icon: ClipboardCheck,
   },
   {

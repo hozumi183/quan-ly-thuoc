@@ -9,17 +9,16 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
 } from "lucide-react";
-import {
-  TRANSACTION_TYPE_LABELS,
-  type StockTransactionDTO,
-  type TransactionSummaryDTO,
+import type {
+  StockTransactionDTO,
+  TransactionSummaryDTO,
 } from "@/lib/services/transaction-service";
 import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
+import { TransactionTypeBadge } from "@/components/ui/transaction-type-badge";
 import {
   Table,
   TableBody,
@@ -37,7 +36,8 @@ interface TransactionsClientProps {
 type TypeFilter =
   | "ALL"
   | "IMPORT"
-  | "OPENING_AND_AUDIT"
+  | "OPENING_STOCK"
+  | "AUDIT"
   | "EXPORT";
 
 export function TransactionsClient({
@@ -182,7 +182,8 @@ export function TransactionsClient({
                 [
                   { key: "ALL", label: "Tất cả giao dịch" },
                   { key: "IMPORT", label: "Nhập hàng mới" },
-                  { key: "OPENING_AND_AUDIT", label: "Tồn đầu kỳ / Kiểm kê" },
+                  { key: "OPENING_STOCK", label: "Tồn đầu kỳ" },
+                  { key: "AUDIT", label: "Kiểm kê điều chỉnh" },
                   { key: "EXPORT", label: "Xuất bán" },
                 ] as { key: TypeFilter; label: string }[]
               ).map((tab) => {
@@ -244,25 +245,48 @@ export function TransactionsClient({
       </Card>
 
       {/* Tóm tắt theo bộ lọc hiện tại */}
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground">
               Tổng số dòng giao dịch
             </p>
             <p className="text-xl font-bold mt-1">{summary.totalCount}</p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {summary.importCount} lượt nhập • {summary.exportCount} lượt xuất
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              {summary.importCount} nhập mới • {summary.openingCount} đầu kỳ •{" "}
+              {summary.auditCount} kiểm kê • {summary.exportCount} xuất bán
+            </p>
+            {summary.auditCount > 0 && (
+              <p className="text-[11px] text-amber-700 mt-0.5 font-medium">
+                Lệch kiểm kê: {summary.totalAuditAmount > 0 ? "+" : ""}
+                {formatVND(summary.totalAuditAmount)}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <p className="text-xs text-muted-foreground">
+              Tổng tiền Nhập hàng mới
+            </p>
+            <p className="text-xl font-bold text-blue-700 mt-1">
+              {formatVND(summary.totalImportAmount)}
+            </p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Chỉ tính phiếu nhập từ NCC
             </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground">
-              Tổng giá trị Nhập kho
+              Giá trị Tồn đầu kỳ
             </p>
-            <p className="text-xl font-bold text-emerald-700 mt-1">
-              {formatVND(summary.totalImportAmount)}
+            <p className="text-xl font-bold text-violet-700 mt-1">
+              {formatVND(summary.totalOpeningAmount)}
+            </p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Tách biệt khỏi chi phí nhập mới
             </p>
           </CardContent>
         </Card>
@@ -273,6 +297,9 @@ export function TransactionsClient({
             </p>
             <p className="text-xl font-bold text-primary mt-1">
               {formatVND(summary.totalExportAmount)}
+            </p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Doanh thu bán lẻ (POS)
             </p>
           </CardContent>
         </Card>
@@ -306,34 +333,20 @@ export function TransactionsClient({
                 </TableRow>
               ) : (
                 transactions.map((tx) => {
-                  const isInbound = tx.type !== "EXPORT";
+                  const isExport = tx.type === "EXPORT";
                   return (
                     <TableRow key={tx.id}>
                       <TableCell className="text-xs whitespace-nowrap">
                         {formatDateTime(tx.createdAt)}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        {tx.type === "IMPORT" ? (
-                          <Badge variant="success" className="gap-1">
-                            <ArrowDownLeft className="h-3 w-3" />
-                            {TRANSACTION_TYPE_LABELS[tx.type]}
-                          </Badge>
-                        ) : tx.type === "OPENING_STOCK" ? (
-                          <Badge variant="outline" className="gap-1 border-teal-300 text-teal-700 bg-teal-50">
-                            <ArrowDownLeft className="h-3 w-3" />
-                            {TRANSACTION_TYPE_LABELS[tx.type]}
-                          </Badge>
-                        ) : tx.type === "AUDIT" ? (
-                          <Badge variant="warning" className="gap-1">
-                            <ArrowDownLeft className="h-3 w-3" />
-                            {TRANSACTION_TYPE_LABELS[tx.type]}
-                          </Badge>
-                        ) : (
-                          <Badge variant="secondary" className="gap-1">
+                        <TransactionTypeBadge type={tx.type} className="gap-1">
+                          {isExport ? (
                             <ArrowUpRight className="h-3 w-3" />
-                            {TRANSACTION_TYPE_LABELS[tx.type]}
-                          </Badge>
-                        )}
+                          ) : (
+                            <ArrowDownLeft className="h-3 w-3" />
+                          )}
+                        </TransactionTypeBadge>
                       </TableCell>
                       <TableCell className="font-mono text-xs font-medium text-primary whitespace-nowrap">
                         {tx.referenceCode}
@@ -357,7 +370,9 @@ export function TransactionsClient({
                       </TableCell>
                       <TableCell
                         className={`text-right font-semibold text-sm whitespace-nowrap ${
-                          isInbound ? "text-emerald-700" : "text-sky-700"
+                          tx.quantityChange > 0
+                            ? "text-emerald-700"
+                            : "text-red-600"
                         }`}
                       >
                         {tx.quantityChange > 0 ? "+" : ""}

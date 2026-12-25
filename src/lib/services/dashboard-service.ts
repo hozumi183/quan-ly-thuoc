@@ -32,7 +32,7 @@ export interface DailyTrendPoint {
 
 export interface RecentActivityDTO {
   id: string;
-  type: "IMPORT" | "EXPORT";
+  type: "IMPORT" | "OPENING_STOCK" | "AUDIT" | "EXPORT";
   referenceCode: string;
   medicineName: string;
   medicineUnit: string;
@@ -128,7 +128,7 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
       select: { saleDate: true, totalAmount: true },
     }),
     prisma.importReceipt.findMany({
-      where: { importDate: { gte: sevenDaysAgo } },
+      where: { importDate: { gte: sevenDaysAgo }, type: "IMPORT" },
       select: { importDate: true, totalAmount: true },
     }),
     prisma.stockTransaction.findMany({
@@ -227,17 +227,28 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
 
   const dailyTrend = Array.from(trendMap.values());
 
-  const recentActivities: RecentActivityDTO[] = recentLogs.map((log) => ({
-    id: log.id,
-    type: log.type === "EXPORT" ? "EXPORT" : "IMPORT",
-    referenceCode: log.referenceCode,
-    medicineName: log.medicine.name,
-    medicineUnit: log.medicine.unit,
-    batchNumber: log.batch.batchNumber,
-    quantityChange: log.quantityChange,
-    totalAmount: log.totalAmount,
-    createdAt: log.createdAt.toISOString(),
-  }));
+  const recentActivities: RecentActivityDTO[] = recentLogs.map((log) => {
+    const normalizedType: RecentActivityDTO["type"] =
+      log.type === "EXPORT"
+        ? "EXPORT"
+        : log.type === "OPENING_STOCK"
+          ? "OPENING_STOCK"
+          : log.type === "AUDIT"
+            ? "AUDIT"
+            : "IMPORT";
+
+    return {
+      id: log.id,
+      type: normalizedType,
+      referenceCode: log.referenceCode,
+      medicineName: log.medicine.name,
+      medicineUnit: log.medicine.unit,
+      batchNumber: log.batch.batchNumber,
+      quantityChange: log.quantityChange,
+      totalAmount: log.totalAmount,
+      createdAt: log.createdAt.toISOString(),
+    };
+  });
 
   return {
     kpis: {

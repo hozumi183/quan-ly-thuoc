@@ -9,7 +9,7 @@ export type StockTransactionType =
 export const TRANSACTION_TYPE_LABELS: Record<StockTransactionType, string> = {
   IMPORT: "Nhập hàng mới",
   OPENING_STOCK: "Tồn đầu kỳ",
-  AUDIT: "Điều chỉnh kiểm kê",
+  AUDIT: "Kiểm kê điều chỉnh",
   EXPORT: "Xuất bán",
 };
 
@@ -41,9 +41,13 @@ export interface StockTransactionDTO {
 export interface TransactionSummaryDTO {
   totalCount: number;
   importCount: number;
+  openingCount: number;
+  auditCount: number;
   exportCount: number;
-  totalImportAmount: number;
-  totalExportAmount: number;
+  totalImportAmount: number; // Chỉ tính IMPORT (Nhập hàng mới)
+  totalOpeningAmount: number; // Chỉ tính OPENING_STOCK (Tồn đầu kỳ)
+  totalAuditAmount: number; // Chỉ tính AUDIT (Kiểm kê điều chỉnh, có dấu ±)
+  totalExportAmount: number; // Chỉ tính EXPORT (Xuất bán)
 }
 
 function parseDateBoundary(
@@ -137,8 +141,12 @@ export async function getFilteredTransactions(
     : rows;
 
   let importCount = 0;
+  let openingCount = 0;
+  let auditCount = 0;
   let exportCount = 0;
   let totalImportAmount = 0;
+  let totalOpeningAmount = 0;
+  let totalAuditAmount = 0;
   let totalExportAmount = 0;
 
   const transactions: StockTransactionDTO[] = filteredRows.map((r) => {
@@ -146,6 +154,12 @@ export async function getFilteredTransactions(
     if (type === "EXPORT") {
       exportCount++;
       totalExportAmount += r.totalAmount;
+    } else if (type === "OPENING_STOCK") {
+      openingCount++;
+      totalOpeningAmount += r.totalAmount;
+    } else if (type === "AUDIT") {
+      auditCount++;
+      totalAuditAmount += r.totalAmount;
     } else {
       importCount++;
       totalImportAmount += r.totalAmount;
@@ -175,8 +189,12 @@ export async function getFilteredTransactions(
     summary: {
       totalCount: transactions.length,
       importCount,
+      openingCount,
+      auditCount,
       exportCount,
       totalImportAmount,
+      totalOpeningAmount,
+      totalAuditAmount,
       totalExportAmount,
     },
   };

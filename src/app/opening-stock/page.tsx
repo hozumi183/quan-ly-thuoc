@@ -1,17 +1,24 @@
 import { getImportPageData } from "@/lib/services/import-service";
-import { OpeningStockClient } from "@/components/opening-stock/opening-stock-client";
+import { getOpeningStockReport } from "@/lib/services/opening-stock-service";
+import { getAuditPageData } from "@/lib/services/audit-service";
+import { InventoryTabsClient } from "@/components/opening-stock/inventory-tabs-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function OpeningStockPage() {
-  const { receipts, medicines } = await getImportPageData({
-    types: ["OPENING_STOCK", "AUDIT"],
-  });
+  const [importData, openingReport, auditData] = await Promise.all([
+    getImportPageData({ types: ["OPENING_STOCK"] }),
+    getOpeningStockReport(),
+    getAuditPageData(),
+  ]);
 
   return (
-    <OpeningStockClient
-      initialReceipts={receipts}
-      initialMedicines={medicines}
+    <InventoryTabsClient
+      initialOpeningReceipts={importData.receipts}
+      initialMedicines={importData.medicines}
+      initialOpeningReport={openingReport}
+      initialAuditBatches={auditData.batches}
+      initialAudits={auditData.audits}
     />
   );
 }

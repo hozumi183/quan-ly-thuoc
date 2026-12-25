@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Plus,
   Trash2,
@@ -11,12 +11,21 @@ import {
   CheckCircle2,
   AlertCircle,
   Calendar,
+  Search,
+  FileSpreadsheet,
+  Package,
+  Layers,
+  Wallet,
 } from "lucide-react";
 import {
   RECEIPT_TYPE_LABELS,
   type ImportReceiptDTO,
   type MedicineOptionDTO,
 } from "@/lib/validations/import";
+import type {
+  OpeningStockExpiryFilter,
+  OpeningStockReportDTO,
+} from "@/lib/services/opening-stock-service";
 import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
 import {
   Card,
@@ -29,6 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { TransactionTypeBadge } from "@/components/ui/transaction-type-badge";
 import {
   Table,
   TableBody,
@@ -49,9 +59,12 @@ import {
 interface OpeningStockClientProps {
   initialReceipts: ImportReceiptDTO[];
   initialMedicines: MedicineOptionDTO[];
+  initialReport: OpeningStockReportDTO;
+  dataVersion: number;
+  onDataChanged: () => void;
 }
 
-interface DraftAuditRow {
+interface DraftOpeningRow {
   key: string;
   medicineId: string;
   batchNumber: string;
@@ -59,8 +72,6 @@ interface DraftAuditRow {
   quantity: string;
   unitPrice: string;
 }
-
-type AuditMode = "OPENING_STOCK" | "AUDIT";
 
 function getTodayInputValue(): string {
   const now = new Date();
@@ -70,7 +81,7 @@ function getTodayInputValue(): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function createEmptyRow(): DraftAuditRow {
+function createEmptyRow(): DraftOpeningRow {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     medicineId: "",
@@ -84,19 +95,28 @@ function createEmptyRow(): DraftAuditRow {
 export function OpeningStockClient({
   initialReceipts,
   initialMedicines,
+  initialReport,
+  dataVersion,
+  onDataChanged,
 }: OpeningStockClientProps) {
   const [receipts, setReceipts] = useState<ImportReceiptDTO[]>(initialReceipts);
   const [medicines, setMedicines] =
     useState<MedicineOptionDTO[]>(initialMedicines);
+  const [report, setReport] = useState<OpeningStockReportDTO>(initialReport);
 
-  const [mode, setMode] = useState<AuditMode>("OPENING_STOCK");
   const [importDate, setImportDate] = useState(getTodayInputValue);
   const [note, setNote] = useState("Kiểm kê tồn cuối năm 2026");
-  const [rows, setRows] = useState<DraftAuditRow[]>([createEmptyRow()]);
+  const [rows, setRows] = useState<DraftOpeningRow[]>([createEmptyRow()]);
 
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const isFirstRenderRef = useRef(true);
+
+  // Bộ lọc cho phần Check / Đối chiếu tồn đầu kỳ
+  const [checkSearch, setCheckSearch] = useState("");
+  const [checkExpiry, setCheckExpiry] =
+    useState<OpeningStockExpiryFilter>("all");
 
   const [notice, setNotice] = useState<{
     type: "success" | "error";
@@ -107,6 +127,31 @@ export function OpeningStockClient({
   const [viewingReceipt, setViewingReceipt] = useState<ImportReceiptDTO | null>(
     null
   );
+
+  async function refreshData() {
+    const [impRes, repRes] = await Promise.all([
+      fetch("/api/imports?types=OPENING_STOCK", { cache: "no-store" }),
+      fetch("/api/opening-stock/report", { cache: "no-store" }),
+    ]);
+    if (impRes.ok) {
+      const data = await impRes.json();
+      setReceipts(data.receipts);
+      setMedicines(data.medicines);
+    }
+    if (repRes.ok) {
+      const repData = await repRes.json();
+      setReport(repData);
+    }
+  }
+
+  // Đồng bộ lại tồn hiện tại khi tab Kiểm kê thực tế vừa chốt phiếu
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+    void refreshData();
+  }, [dataVersion]);
 
   const medicineMap = useMemo(
     () => new Map(medicines.map((m) => [m.id, m])),
@@ -121,7 +166,37 @@ export function OpeningStockClient({
     }, 0);
   }, [rows]);
 
-  function updateRow(key: string, patch: Partial<DraftAuditRow>) {
+  // Lọc bảng Check tồn đầu kỳ phía client (khớp logic server)
+  const filteredCheckRows = useMemo(() => {
+    const q = checkSearch.trim().toLowerCase();
+    return report.rows.filter((row) => {
+      if (checkExpiry === "expiring") {
+        if (row.isExpired || row.daysUntilExpiry > 60) return false;
+      } else if (checkExpiry === "expired") {
+        if (!row.isExpired) return false;
+      }
+
+      if (!q) return true;
+      return (
+        row.medicineName.toLowerCase().includes(q) ||
+        row.medicineCode.toLowerCase().includes(q) ||
+        row.batchNumber.toLowerCase().includes(q) ||
+        row.receiptCode.toLowerCase().includes(q)
+      );
+    });
+  }, [report.rows, checkSearch, checkExpiry]);
+
+  const filteredCheckTotals = useMemo(() => {
+    let totalQty = 0;
+    let totalValue = 0;
+    for (const r of filteredCheckRows) {
+      totalQty += r.quantity;
+      totalValue += r.subtotal;
+    }
+    return { totalQty, totalValue };
+  }, [filteredCheckRows]);
+
+  function updateRow(key: string, patch: Partial<DraftOpeningRow>) {
     setRows((prev) =>
       prev.map((row) => (row.key === key ? { ...row, ...patch } : row))
     );
@@ -140,17 +215,16 @@ export function OpeningStockClient({
   }
 
   function removeRow(key: string) {
-    setRows((prev) => (prev.length > 1 ? prev.filter((r) => r.key !== key) : prev));
+    setRows((prev) =>
+      prev.length > 1 ? prev.filter((r) => r.key !== key) : prev
+    );
   }
 
-  async function refreshData() {
-    const res = await fetch("/api/imports?types=OPENING_STOCK,AUDIT", {
-      cache: "no-store",
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    setReceipts(data.receipts);
-    setMedicines(data.medicines);
+  function handleExportOpeningReport() {
+    const params = new URLSearchParams();
+    if (checkSearch.trim()) params.set("q", checkSearch.trim());
+    if (checkExpiry !== "all") params.set("expiry", checkExpiry);
+    window.location.href = `/api/opening-stock/export?${params.toString()}`;
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -183,7 +257,7 @@ export function OpeningStockClient({
       if ((Number(r.quantity) || 0) <= 0) {
         setNotice({
           type: "error",
-          text: `Dòng ${i + 1}: Số lượng tồn thực tế phải lớn hơn 0.`,
+          text: `Dòng ${i + 1}: Số lượng tồn đầu kỳ phải lớn hơn 0.`,
         });
         return;
       }
@@ -195,9 +269,8 @@ export function OpeningStockClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          type: mode,
-          supplierName:
-            mode === "AUDIT" ? "Điều chỉnh kiểm kê" : "Tồn kho đầu kỳ",
+          type: "OPENING_STOCK",
+          supplierName: "Tồn kho đầu kỳ",
           importDate,
           note: note.trim() || "Kiểm kê tồn cuối năm 2026",
           items: rows.map((r) => ({
@@ -221,9 +294,10 @@ export function OpeningStockClient({
 
       setRows([createEmptyRow()]);
       await refreshData();
+      onDataChanged();
       setNotice({
         type: "success",
-        text: `Đã lưu phiếu ${RECEIPT_TYPE_LABELS[mode]} ${data.receipt.code} và cộng dồn tồn kho theo đúng Lô + HSD (sẵn sàng bán FEFO).`,
+        text: `Đã lưu phiếu Tồn đầu kỳ ${data.receipt.code} và cộng dồn tồn kho theo đúng Lô + HSD (sẵn sàng bán FEFO).`,
       });
     } catch {
       setNotice({
@@ -245,7 +319,6 @@ export function OpeningStockClient({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      formData.append("type", mode);
       formData.append("importDate", importDate);
       formData.append("note", note.trim() || "Kiểm kê tồn cuối năm 2026");
 
@@ -265,13 +338,27 @@ export function OpeningStockClient({
       }
 
       await refreshData();
-      const extraMsg =
-        data.createdMedicinesCount > 0
-          ? ` (đã tự động tạo mới ${data.createdMedicinesCount} thuốc chưa có trong danh mục)`
+      onDataChanged();
+
+      const notes: string[] = [];
+      if (data.createdMedicinesCount > 0) {
+        notes.push(
+          `Đã tự động tạo mới ${data.createdMedicinesCount} thuốc chưa có trong danh mục.`
+        );
+      }
+      if (data.restoredMedicinesCount > 0) {
+        const codesList = Array.isArray(data.restoredCodes)
+          ? data.restoredCodes.join(", ")
           : "";
+        notes.push(
+          `Đã tự động khôi phục ${data.restoredMedicinesCount} mã thuốc từng ngừng kinh doanh${codesList ? ` (${codesList})` : ""}.`
+        );
+      }
+
       setNotice({
         type: "success",
-        text: `Đã nhập thành công ${data.importedRows} dòng từ Excel vào phiếu ${data.receipt.code}${extraMsg}.`,
+        text: `Đã nhập thành công ${data.importedRows} dòng từ Excel vào phiếu Tồn đầu kỳ ${data.receipt.code}.`,
+        details: notes.length > 0 ? notes : undefined,
       });
     } catch {
       setNotice({
@@ -323,18 +410,246 @@ export function OpeningStockClient({
         </div>
       )}
 
-      {/* Khối nhập nhanh từ Excel */}
+      {/* 1. Khối Check / Đối chiếu Tồn đầu kỳ */}
+      <div className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-medium text-muted-foreground">
+                Mã thuốc &amp; Lô tồn đầu kỳ
+              </CardTitle>
+              <Layers className="h-4 w-4 text-violet-600" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">
+                {report.overallSummary.medicineCount}{" "}
+                <span className="text-sm font-normal text-muted-foreground">
+                  mã thuốc
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                Trên {report.overallSummary.batchCount} lô tồn đầu kỳ
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-medium text-muted-foreground">
+                Tổng số lượng tồn đầu kỳ
+              </CardTitle>
+              <Package className="h-4 w-4 text-primary" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">
+                {report.overallSummary.totalQty.toLocaleString("vi-VN")}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                Tổng đơn vị đã nhập đầu kỳ
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-medium text-muted-foreground">
+                Tổng giá trị vốn tồn đầu kỳ
+              </CardTitle>
+              <Wallet className="h-4 w-4 text-violet-600" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold text-violet-700">
+                {formatVND(report.overallSummary.totalValue)}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                Không cộng vào chi phí Nhập hàng mới
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader className="space-y-3 pb-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">
+                  Danh sách Check / Đối chiếu Tồn đầu kỳ
+                </CardTitle>
+                <CardDescription>
+                  Chi tiết từng lô thuốc đã nhập với loại phiếu Tồn đầu kỳ để
+                  kiểm tra &amp; đối chiếu sổ sách cuối năm.
+                </CardDescription>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleExportOpeningReport}
+                disabled={filteredCheckRows.length === 0}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Xuất báo cáo Tồn đầu kỳ (.xlsx)
+              </Button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+              <div className="relative flex-1 max-w-md">
+                <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={checkSearch}
+                  onChange={(e) => setCheckSearch(e.target.value)}
+                  placeholder="Tìm theo mã thuốc, tên thuốc, số lô hoặc mã phiếu..."
+                  className="pl-9"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { key: "all", label: "Tất cả" },
+                    { key: "expiring", label: "Sắp hết hạn (≤ 60 ngày)" },
+                    { key: "expired", label: "Đã hết hạn" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setCheckExpiry(tab.key)}
+                    className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                      checkExpiry === tab.key
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </CardHeader>
+
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Mã thuốc</TableHead>
+                  <TableHead>Tên thuốc</TableHead>
+                  <TableHead>Số lô</TableHead>
+                  <TableHead>HSD</TableHead>
+                  <TableHead className="text-right">SL đầu kỳ</TableHead>
+                  <TableHead className="text-right">Giá vốn</TableHead>
+                  <TableHead className="text-right">Thành tiền</TableHead>
+                  <TableHead className="text-right">Tồn hiện tại</TableHead>
+                  <TableHead>Ngày ghi nhận</TableHead>
+                  <TableHead>Ghi chú</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredCheckRows.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={10}
+                      className="h-24 text-center text-muted-foreground"
+                    >
+                      Chưa có dòng dữ liệu tồn đầu kỳ nào phù hợp bộ lọc.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  <>
+                    {filteredCheckRows.map((row) => (
+                      <TableRow key={row.id}>
+                        <TableCell className="font-mono text-xs font-semibold text-primary whitespace-nowrap">
+                          {row.medicineCode}
+                        </TableCell>
+                        <TableCell>
+                          <div className="text-sm font-medium">
+                            {row.medicineName}
+                          </div>
+                          <div className="text-[11px] font-mono text-muted-foreground">
+                            {row.receiptCode}
+                          </div>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs whitespace-nowrap">
+                          {row.batchNumber}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <div className="text-xs font-medium">
+                            {formatDate(row.expiryDate)}
+                          </div>
+                          {row.isExpired ? (
+                            <Badge
+                              variant="destructive"
+                              className="text-[10px] px-1.5 py-0 mt-0.5"
+                            >
+                              Đã hết hạn
+                            </Badge>
+                          ) : row.daysUntilExpiry <= 60 ? (
+                            <Badge
+                              variant={
+                                row.daysUntilExpiry <= 30
+                                  ? "destructive"
+                                  : "warning"
+                              }
+                              className="text-[10px] px-1.5 py-0 mt-0.5"
+                            >
+                              Còn {row.daysUntilExpiry} ngày
+                            </Badge>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="text-right text-sm font-medium whitespace-nowrap">
+                          {row.quantity} {row.unit}
+                        </TableCell>
+                        <TableCell className="text-right text-xs whitespace-nowrap">
+                          {formatVND(row.unitPrice)}
+                        </TableCell>
+                        <TableCell className="text-right text-xs font-semibold whitespace-nowrap">
+                          {formatVND(row.subtotal)}
+                        </TableCell>
+                        <TableCell className="text-right text-xs font-medium whitespace-nowrap">
+                          {row.currentRemainingQty} {row.unit}
+                        </TableCell>
+                        <TableCell className="text-xs whitespace-nowrap">
+                          {formatDateTime(row.importDate)}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground max-w-[180px] truncate">
+                          {row.note || "—"}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    <TableRow className="bg-muted/40 font-semibold">
+                      <TableCell colSpan={4} className="text-xs">
+                        Tổng cộng ({filteredCheckRows.length} dòng đang hiển
+                        thị)
+                      </TableCell>
+                      <TableCell className="text-right text-sm whitespace-nowrap">
+                        {filteredCheckTotals.totalQty.toLocaleString("vi-VN")}
+                      </TableCell>
+                      <TableCell />
+                      <TableCell className="text-right text-sm text-violet-700 whitespace-nowrap">
+                        {formatVND(filteredCheckTotals.totalValue)}
+                      </TableCell>
+                      <TableCell colSpan={3} />
+                    </TableRow>
+                  </>
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* 2. Khối nhập nhanh từ Excel */}
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <CardTitle className="text-base">
-                Nhập hàng loạt từ Excel (.xlsx)
+                Nhập tồn đầu kỳ hàng loạt từ Excel (.xlsx)
               </CardTitle>
               <CardDescription>
-                Tải file mẫu, điền danh sách tồn đầu kỳ (Mã/Tên thuốc, Số lô,
-                HSD, Số lượng, Giá vốn) rồi tải lên 1 lần. Thuốc chưa có trong
-                danh mục sẽ tự động được tạo mới nếu có Tên thuốc.
+                Tải file mẫu, điền danh sách tồn đầu kỳ rồi tải lên 1 lần. Mã
+                thuốc chưa có sẽ tự động tạo mới; mã thuốc từng xóa mềm sẽ tự
+                động khôi phục rồi cộng dồn vào đúng Lô + HSD.
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -372,65 +687,26 @@ export function OpeningStockClient({
         </CardHeader>
       </Card>
 
-      {/* Form nhập nhanh nhiều dòng trực tiếp */}
+      {/* 3. Form nhập nhanh nhiều dòng trực tiếp */}
       <Card>
         <CardHeader>
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <CardTitle className="text-base flex items-center gap-2">
-                <ClipboardCheck className="h-4 w-4 text-primary" />
-                Lập phiếu Kiểm kê / Tồn đầu kỳ
-              </CardTitle>
-              <CardDescription>
-                Ghi nhận số lượng tồn thực tế theo từng Lô + HSD. Dữ liệu sẽ
-                được cộng dồn vào kho để POS bán theo nguyên tắc FEFO.
-              </CardDescription>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("OPENING_STOCK");
-                  if (note === "Điều chỉnh kiểm kê kho") {
-                    setNote("Kiểm kê tồn cuối năm 2026");
-                  }
-                }}
-                className={`rounded-md border px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
-                  mode === "OPENING_STOCK"
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border text-muted-foreground hover:bg-muted"
-                }`}
-              >
-                Tồn đầu kỳ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("AUDIT");
-                  if (note === "Kiểm kê tồn cuối năm 2026") {
-                    setNote("Điều chỉnh kiểm kê kho");
-                  }
-                }}
-                className={`rounded-md border px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
-                  mode === "AUDIT"
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border text-muted-foreground hover:bg-muted"
-                }`}
-              >
-                Điều chỉnh kiểm kê
-              </button>
-            </div>
-          </div>
+          <CardTitle className="text-base flex items-center gap-2">
+            <ClipboardCheck className="h-4 w-4 text-primary" />
+            Lập phiếu Nhập tồn đầu kỳ
+          </CardTitle>
+          <CardDescription>
+            Ghi nhận số lượng tồn đầu kỳ theo từng Lô + HSD. Dữ liệu sẽ được
+            cộng dồn vào kho để POS bán theo nguyên tắc FEFO bình thường.
+          </CardDescription>
         </CardHeader>
 
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="audit-date">Ngày ghi nhận *</Label>
+                <Label htmlFor="opening-date">Ngày ghi nhận *</Label>
                 <Input
-                  id="audit-date"
+                  id="opening-date"
                   type="date"
                   value={importDate}
                   onChange={(e) => setImportDate(e.target.value)}
@@ -439,9 +715,9 @@ export function OpeningStockClient({
               </div>
 
               <div className="md:col-span-2 space-y-1.5">
-                <Label htmlFor="audit-note">Ghi chú đợt kiểm kê</Label>
+                <Label htmlFor="opening-note">Ghi chú tồn đầu kỳ</Label>
                 <Input
-                  id="audit-note"
+                  id="opening-note"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="VD: Kiểm kê tồn cuối năm 2026"
@@ -451,7 +727,7 @@ export function OpeningStockClient({
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Label>Danh sách lô tồn thực tế *</Label>
+                <Label>Danh sách lô tồn đầu kỳ *</Label>
                 <Button
                   type="button"
                   variant="outline"
@@ -592,7 +868,7 @@ export function OpeningStockClient({
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-2 border-t border-border">
               <div className="text-sm">
                 <span className="text-muted-foreground">
-                  Tổng giá trị tồn ({rows.length} dòng):{" "}
+                  Tổng giá trị tồn đầu kỳ ({rows.length} dòng):{" "}
                 </span>
                 <span className="text-lg font-bold text-primary">
                   {formatVND(totalAmount)}
@@ -601,28 +877,23 @@ export function OpeningStockClient({
 
               <Button type="submit" disabled={submitting} size="lg">
                 <ClipboardCheck className="h-4 w-4" />
-                {submitting
-                  ? "Đang lưu phiếu..."
-                  : mode === "AUDIT"
-                    ? "Lưu phiếu kiểm kê"
-                    : "Lưu phiếu tồn đầu kỳ"}
+                {submitting ? "Đang lưu phiếu..." : "Lưu phiếu tồn đầu kỳ"}
               </Button>
             </div>
           </form>
         </CardContent>
       </Card>
 
-      {/* Lịch sử phiếu Tồn đầu kỳ / Kiểm kê */}
+      {/* 4. Lịch sử phiếu Tồn đầu kỳ */}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
               <CardTitle className="text-base">
-                Phiếu Tồn đầu kỳ &amp; Kiểm kê gần đây
+                Phiếu Tồn đầu kỳ gần đây
               </CardTitle>
               <CardDescription>
-                Tách biệt khỏi phiếu nhập hàng mới từ nhà cung cấp để dễ đối
-                chiếu sổ sách.
+                Danh sách các đợt nhập tồn đầu kỳ đã ghi nhận.
               </CardDescription>
             </div>
             <Badge variant="secondary">{receipts.length} phiếu</Badge>
@@ -648,7 +919,7 @@ export function OpeningStockClient({
                     colSpan={7}
                     className="h-24 text-center text-muted-foreground"
                   >
-                    Chưa có phiếu tồn đầu kỳ hoặc điều chỉnh kiểm kê nào.
+                    Chưa có phiếu tồn đầu kỳ nào.
                   </TableCell>
                 </TableRow>
               ) : (
@@ -658,15 +929,7 @@ export function OpeningStockClient({
                       {r.code}
                     </TableCell>
                     <TableCell>
-                      {r.type === "AUDIT" ? (
-                        <Badge variant="warning">
-                          {RECEIPT_TYPE_LABELS[r.type]}
-                        </Badge>
-                      ) : (
-                        <Badge variant="secondary">
-                          {RECEIPT_TYPE_LABELS[r.type]}
-                        </Badge>
-                      )}
+                      <TransactionTypeBadge type={r.type} />
                     </TableCell>
                     <TableCell className="text-xs whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">

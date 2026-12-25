@@ -1,6 +1,8 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getStartOfToday } from "@/lib/services/medicine-service";
 import type {
+  CreatableReceiptType,
   CreateImportReceiptInput,
   ImportReceiptDTO,
   ImportReceiptType,
@@ -71,16 +73,12 @@ function formatDateKey(d: Date): string {
   return `${yyyy}${mm}${dd}`;
 }
 
-function getReceiptPrefix(type: ImportReceiptType): string {
-  if (type === "OPENING_STOCK") return "TDK";
-  if (type === "AUDIT") return "KK";
-  return "PN";
+function getReceiptPrefix(type: CreatableReceiptType): string {
+  return type === "OPENING_STOCK" ? "TDK" : "PN";
 }
 
-function getDefaultSupplierLabel(type: ImportReceiptType): string {
-  if (type === "OPENING_STOCK") return "Tồn kho đầu kỳ";
-  if (type === "AUDIT") return "Điều chỉnh kiểm kê";
-  return "Nhà cung cấp lẻ";
+function getDefaultSupplierLabel(type: CreatableReceiptType): string {
+  return type === "OPENING_STOCK" ? "Tồn kho đầu kỳ" : "Nhà cung cấp lẻ";
 }
 
 function toImportReceiptType(raw: string): ImportReceiptType {
@@ -88,169 +86,175 @@ function toImportReceiptType(raw: string): ImportReceiptType {
   return "IMPORT";
 }
 
-export async function createImportReceipt(input: CreateImportReceiptInput) {
+export async function createImportReceiptTx(
+  tx: Prisma.TransactionClient,
+  input: CreateImportReceiptInput
+) {
   const today = getStartOfToday();
-  const receiptType: ImportReceiptType = input.type ?? "IMPORT";
+  const receiptType: CreatableReceiptType = input.type ?? "IMPORT";
   const importDate = resolveImportDateTime(input.importDate);
   const dateKey = formatDateKey(importDate);
   const codePrefix = `${getReceiptPrefix(receiptType)}-${dateKey}-`;
 
-  return prisma.$transaction(async (tx) => {
-    // 1. Xử lý Nhà cung cấp (chỉ tạo Supplier cho phiếu IMPORT; phiếu tồn đầu kỳ/kiểm kê dùng nhãn nội bộ)
-    let supplierId: string | null = null;
-    let supplierName =
-      input.supplierName?.trim() || getDefaultSupplierLabel(receiptType);
+  // 1. Xử lý Nhà cung cấp (chỉ tạo Supplier cho phiếu IMPORT; phiếu tồn đầu kỳ dùng nhãn nội bộ)
+  let supplierId: string | null = null;
+  let supplierName =
+    input.supplierName?.trim() || getDefaultSupplierLabel(receiptType);
 
-    if (receiptType === "IMPORT") {
-      supplierId = input.supplierId || null;
-      if (supplierId) {
-        const found = await tx.supplier.findUnique({ where: { id: supplierId } });
-        if (found) {
-          supplierName = found.name;
-        } else {
-          supplierId = null;
-        }
+  if (receiptType === "IMPORT") {
+    supplierId = input.supplierId || null;
+    if (supplierId) {
+      const found = await tx.supplier.findUnique({ where: { id: supplierId } });
+      if (found) {
+        supplierName = found.name;
+      } else {
+        supplierId = null;
       }
+    }
 
-      if (!supplierId && supplierName) {
-        const existingByName = await tx.supplier.findUnique({
-          where: { name: supplierName },
+    if (!supplierId && supplierName) {
+      const existingByName = await tx.supplier.findUnique({
+        where: { name: supplierName },
+      });
+      if (existingByName) {
+        supplierId = existingByName.id;
+      } else {
+        const createdSupplier = await tx.supplier.create({
+          data: { name: supplierName },
         });
-        if (existingByName) {
-          supplierId = existingByName.id;
-        } else {
-          const createdSupplier = await tx.supplier.create({
-            data: { name: supplierName },
-          });
-          supplierId = createdSupplier.id;
-        }
+        supplierId = createdSupplier.id;
       }
     }
+  }
 
-    // 2. Kiểm tra toàn bộ mã thuốc tồn tại và đang hoạt động
-    const uniqueMedicineIds = Array.from(
-      new Set(input.items.map((item) => item.medicineId))
-    );
-    const medicines = await tx.medicine.findMany({
-      where: { id: { in: uniqueMedicineIds }, isActive: true },
-      select: { id: true, name: true },
-    });
+  // 2. Kiểm tra toàn bộ mã thuốc tồn tại và đang hoạt động
+  const uniqueMedicineIds = Array.from(
+    new Set(input.items.map((item) => item.medicineId))
+  );
+  const medicines = await tx.medicine.findMany({
+    where: { id: { in: uniqueMedicineIds }, isActive: true },
+    select: { id: true, name: true },
+  });
 
-    if (medicines.length !== uniqueMedicineIds.length) {
-      throw new Error("Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh.");
-    }
+  if (medicines.length !== uniqueMedicineIds.length) {
+    throw new Error("Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh.");
+  }
 
-    // 3. Sinh mã phiếu tuần tự trong ngày (PN-/TDK-/KK-YYYYMMDD-XXX)
-    const existingCodes = await tx.importReceipt.findMany({
-      where: { code: { startsWith: codePrefix } },
-      select: { code: true },
-      orderBy: { code: "desc" },
-      take: 1,
-    });
+  // 3. Sinh mã phiếu tuần tự trong ngày (PN-/TDK-YYYYMMDD-XXX)
+  const existingCodes = await tx.importReceipt.findMany({
+    where: { code: { startsWith: codePrefix } },
+    select: { code: true },
+    orderBy: { code: "desc" },
+    take: 1,
+  });
 
-    let nextSeq = 1;
-    if (existingCodes.length > 0) {
-      const tail = existingCodes[0].code.slice(codePrefix.length);
-      const parsed = Number.parseInt(tail, 10);
-      if (!Number.isNaN(parsed)) nextSeq = parsed + 1;
-    }
-    const receiptCode = `${codePrefix}${String(nextSeq).padStart(3, "0")}`;
+  let nextSeq = 1;
+  if (existingCodes.length > 0) {
+    const tail = existingCodes[0].code.slice(codePrefix.length);
+    const parsed = Number.parseInt(tail, 10);
+    if (!Number.isNaN(parsed)) nextSeq = parsed + 1;
+  }
+  const receiptCode = `${codePrefix}${String(nextSeq).padStart(3, "0")}`;
 
-    const totalAmount = input.items.reduce(
-      (sum, item) => sum + item.quantity * item.unitPrice,
-      0
-    );
+  const totalAmount = input.items.reduce(
+    (sum, item) => sum + item.quantity * item.unitPrice,
+    0
+  );
 
-    // 4. Tạo Phiếu nhập / Tồn đầu kỳ / Kiểm kê
-    const receipt = await tx.importReceipt.create({
-      data: {
-        code: receiptCode,
-        type: receiptType,
-        supplierId,
-        supplierName,
-        importDate,
-        totalAmount,
-        note: input.note?.trim() || null,
+  // 4. Tạo Phiếu nhập / Tồn đầu kỳ
+  const receipt = await tx.importReceipt.create({
+    data: {
+      code: receiptCode,
+      type: receiptType,
+      supplierId,
+      supplierName,
+      importDate,
+      totalAmount,
+      note: input.note?.trim() || null,
+    },
+  });
+
+  // 5. Cộng dồn tồn kho vào MedicineBatch, tạo ImportItem và ghi StockTransaction
+  for (const item of input.items) {
+    const expiryDate = normalizeDateOnly(item.expiryDate);
+    const subtotal = item.quantity * item.unitPrice;
+
+    const batch = await tx.medicineBatch.upsert({
+      where: {
+        medicineId_batchNumber_expiryDate: {
+          medicineId: item.medicineId,
+          batchNumber: item.batchNumber,
+          expiryDate,
+        },
+      },
+      update: {
+        initialQty: { increment: item.quantity },
+        remainingQty: { increment: item.quantity },
+        importPrice: item.unitPrice,
+      },
+      create: {
+        medicineId: item.medicineId,
+        batchNumber: item.batchNumber,
+        expiryDate,
+        initialQty: item.quantity,
+        remainingQty: item.quantity,
+        importPrice: item.unitPrice,
       },
     });
 
-    // 5. Cộng dồn tồn kho vào MedicineBatch, tạo ImportItem và ghi StockTransaction
-    for (const item of input.items) {
-      const expiryDate = normalizeDateOnly(item.expiryDate);
-      const subtotal = item.quantity * item.unitPrice;
+    await tx.importItem.create({
+      data: {
+        receiptId: receipt.id,
+        medicineId: item.medicineId,
+        batchId: batch.id,
+        batchNumber: item.batchNumber,
+        expiryDate,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        subtotal,
+      },
+    });
 
-      const batch = await tx.medicineBatch.upsert({
-        where: {
-          medicineId_batchNumber_expiryDate: {
-            medicineId: item.medicineId,
-            batchNumber: item.batchNumber,
-            expiryDate,
-          },
-        },
-        update: {
-          initialQty: { increment: item.quantity },
-          remainingQty: { increment: item.quantity },
-          importPrice: item.unitPrice,
-        },
-        create: {
-          medicineId: item.medicineId,
-          batchNumber: item.batchNumber,
-          expiryDate,
-          initialQty: item.quantity,
-          remainingQty: item.quantity,
-          importPrice: item.unitPrice,
-        },
-      });
+    // Tính tổng tồn kho khả dụng (chưa hết hạn) của thuốc này sau khi nhập
+    const validStockAgg = await tx.medicineBatch.aggregate({
+      where: {
+        medicineId: item.medicineId,
+        remainingQty: { gt: 0 },
+        expiryDate: { gte: today },
+      },
+      _sum: { remainingQty: true },
+    });
 
-      await tx.importItem.create({
-        data: {
-          receiptId: receipt.id,
-          medicineId: item.medicineId,
-          batchId: batch.id,
-          batchNumber: item.batchNumber,
-          expiryDate,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          subtotal,
-        },
-      });
+    const balanceAfter = validStockAgg._sum.remainingQty ?? 0;
 
-      // Tính tổng tồn kho khả dụng (chưa hết hạn) của thuốc này sau khi nhập
-      const validStockAgg = await tx.medicineBatch.aggregate({
-        where: {
-          medicineId: item.medicineId,
-          remainingQty: { gt: 0 },
-          expiryDate: { gte: today },
-        },
-        _sum: { remainingQty: true },
-      });
+    const defaultTxNote =
+      receiptType === "OPENING_STOCK"
+        ? input.note?.trim() || "Nhập tồn đầu kỳ"
+        : `Nhập từ ${supplierName}`;
 
-      const balanceAfter = validStockAgg._sum.remainingQty ?? 0;
+    await tx.stockTransaction.create({
+      data: {
+        type: receiptType,
+        referenceCode: receipt.code,
+        medicineId: item.medicineId,
+        batchId: batch.id,
+        quantityChange: item.quantity,
+        unitPrice: item.unitPrice,
+        totalAmount: subtotal,
+        balanceAfter,
+        note: defaultTxNote,
+        createdAt: importDate,
+      },
+    });
+  }
 
-      const defaultTxNote =
-        receiptType === "OPENING_STOCK"
-          ? input.note?.trim() || "Nhập tồn đầu kỳ"
-          : receiptType === "AUDIT"
-            ? input.note?.trim() || "Điều chỉnh kiểm kê"
-            : `Nhập từ ${supplierName}`;
+  return receipt;
+}
 
-      await tx.stockTransaction.create({
-        data: {
-          type: receiptType,
-          referenceCode: receipt.code,
-          medicineId: item.medicineId,
-          batchId: batch.id,
-          quantityChange: item.quantity,
-          unitPrice: item.unitPrice,
-          totalAmount: subtotal,
-          balanceAfter,
-          note: defaultTxNote,
-          createdAt: importDate,
-        },
-      });
-    }
-
-    return receipt;
+export async function createImportReceipt(input: CreateImportReceiptInput) {
+  return prisma.$transaction((tx) => createImportReceiptTx(tx, input), {
+    timeout: 30000,
+    maxWait: 10000,
   });
 }
 

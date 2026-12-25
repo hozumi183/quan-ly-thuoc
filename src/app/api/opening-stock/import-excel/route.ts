@@ -1,85 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { prisma } from "@/lib/prisma";
-import { createImportReceipt } from "@/lib/services/import-service";
-import type { ImportReceiptType } from "@/lib/validations/import";
-
-function normalizeHeader(h: string): string {
-  return h
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/[^a-z0-9]/g, "");
-}
-
-function parseExcelExpiryDate(raw: unknown): string | null {
-  if (raw === null || raw === undefined || raw === "") return null;
-
-  // Trường hợp Excel lưu dạng serial number (VD: 46568)
-  if (typeof raw === "number" && Number.isFinite(raw)) {
-    const parsed = XLSX.SSF.parse_date_code(raw);
-    if (parsed && parsed.y >= 1900 && parsed.m >= 1 && parsed.d >= 1) {
-      return `${parsed.y}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
-    }
-    return null;
-  }
-
-  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
-    return `${raw.getFullYear()}-${String(raw.getMonth() + 1).padStart(2, "0")}-${String(raw.getDate()).padStart(2, "0")}`;
-  }
-
-  const str = String(raw).trim();
-  // Hỗ trợ DD/MM/YYYY hoặc DD-MM-YYYY
-  const dmy = /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/.exec(str);
-  if (dmy) {
-    const day = Number(dmy[1]);
-    const month = Number(dmy[2]);
-    const year = Number(dmy[3]);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    }
-    return null;
-  }
-
-  // Hỗ trợ YYYY-MM-DD hoặc YYYY/MM/DD
-  const ymd = /^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/.exec(str);
-  if (ymd) {
-    const year = Number(ymd[1]);
-    const month = Number(ymd[2]);
-    const day = Number(ymd[3]);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    }
-    return null;
-  }
-
-  return null;
-}
-
-function parseInteger(raw: unknown, fallback = NaN): number {
-  if (typeof raw === "number") return Math.round(raw);
-  if (typeof raw === "string") {
-    const cleaned = raw.replace(/[.,\s₫đ]/gi, "").trim();
-    if (!cleaned) return fallback;
-    const n = Number(cleaned);
-    return Number.isFinite(n) ? Math.round(n) : fallback;
-  }
-  return fallback;
-}
+import { createImportReceiptTx } from "@/lib/services/import-service";
+import {
+  normalizeHeader,
+  parseExcelExpiryDate,
+  parseInteger,
+} from "@/lib/excel-parse";
 
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
     const file = formData.get("file");
-    const rawType = String(formData.get("type") ?? "OPENING_STOCK");
-    const importDate = String(formData.get("importDate") ?? "").trim() || undefined;
+    const importDate =
+      String(formData.get("importDate") ?? "").trim() || undefined;
     const note =
       String(formData.get("note") ?? "").trim() ||
       "Kiểm kê tồn đầu kỳ (nhập từ Excel)";
-
-    const receiptType: ImportReceiptType =
-      rawType === "AUDIT" ? "AUDIT" : "OPENING_STOCK";
 
     if (!(file instanceof File)) {
       return NextResponse.json(
@@ -110,19 +47,29 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Tải danh mục thuốc hiện có để khớp nhanh theo Mã thuốc hoặc Tên thuốc
+    // Tải toàn bộ danh mục thuốc hiện có (kể cả đã xóa mềm isActive = false để tự khôi phục)
     const existingMedicines = await prisma.medicine.findMany({
-      select: { id: true, code: true, name: true, isActive: true, importPrice: true },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        isActive: true,
+        importPrice: true,
+      },
     });
 
-    const medByCode = new Map<string, (typeof existingMedicines)[number]>();
-    const medByName = new Map<string, (typeof existingMedicines)[number]>();
+    type MedRow = (typeof existingMedicines)[number];
+    const medByCode = new Map<string, MedRow>();
+    const medByName = new Map<string, MedRow>();
     let maxCodeNum = 0;
 
     for (const m of existingMedicines) {
       medByCode.set(m.code.toUpperCase(), m);
-      if (m.isActive) {
-        medByName.set(m.name.trim().toLowerCase(), m);
+      const nameKey = m.name.trim().toLowerCase();
+      const prev = medByName.get(nameKey);
+      // Ưu tiên bản đang active nếu trùng tên
+      if (!prev || (!prev.isActive && m.isActive)) {
+        medByName.set(nameKey, m);
       }
       const match = /^TH(\d+)$/i.exec(m.code);
       if (match) {
@@ -222,17 +169,12 @@ export async function POST(request: NextRequest) {
       }
       const sellPrice = parseInteger(sellRaw, unitPrice);
 
-      // Kiểm tra xem thuốc đã có chưa; nếu chưa có và cũng không có Tên thuốc thì báo lỗi
+      // Nếu mã chưa có trong DB và không có Tên thuốc thì báo lỗi;
+      // Nếu mã đã có nhưng đang xóa mềm (isActive = false) thì cho phép và sẽ tự khôi phục trong transaction
       const matched =
         (code ? medByCode.get(code) : undefined) ??
         (name ? medByName.get(name.toLowerCase()) : undefined);
 
-      if (matched && !matched.isActive) {
-        errors.push(
-          `Dòng ${rowNum}: Mã thuốc "${matched.code}" đã ngừng kinh doanh (xóa mềm).`
-        );
-        return;
-      }
       if (!matched && !name) {
         errors.push(
           `Dòng ${rowNum}: Mã thuốc "${code}" chưa có trong danh mục — vui lòng điền thêm cột Tên thuốc để hệ thống tự tạo mới.`
@@ -271,77 +213,93 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Tự động tạo mới các thuốc chưa có trong danh mục
-    let createdMedicinesCount = 0;
-    const itemsToImport: {
-      medicineId: string;
-      batchNumber: string;
-      expiryDate: string;
-      quantity: number;
-      unitPrice: number;
-    }[] = [];
+    // Gói toàn bộ khôi phục thuốc xóa mềm + tạo thuốc mới + lập phiếu Tồn đầu kỳ trong 1 transaction
+    const result = await prisma.$transaction(
+      async (tx) => {
+        let createdMedicinesCount = 0;
+        const restoredCodesSet = new Set<string>();
+        const itemsToImport: {
+          medicineId: string;
+          batchNumber: string;
+          expiryDate: string;
+          quantity: number;
+          unitPrice: number;
+        }[] = [];
 
-    for (const row of parsedRows) {
-      let med =
-        (row.code ? medByCode.get(row.code) : undefined) ??
-        (row.name ? medByName.get(row.name.toLowerCase()) : undefined);
+        for (const row of parsedRows) {
+          let med =
+            (row.code ? medByCode.get(row.code) : undefined) ??
+            (row.name ? medByName.get(row.name.toLowerCase()) : undefined);
 
-      if (!med) {
-        let newCode = row.code;
-        if (!newCode) {
-          maxCodeNum += 1;
-          newCode = `TH${String(maxCodeNum).padStart(4, "0")}`;
+          if (med && !med.isActive) {
+            await tx.medicine.update({
+              where: { id: med.id },
+              data: { isActive: true },
+            });
+            med = { ...med, isActive: true };
+            medByCode.set(med.code.toUpperCase(), med);
+            medByName.set(med.name.trim().toLowerCase(), med);
+            restoredCodesSet.add(med.code);
+          } else if (!med) {
+            let newCode = row.code;
+            if (!newCode) {
+              maxCodeNum += 1;
+              newCode = `TH${String(maxCodeNum).padStart(4, "0")}`;
+            }
+            const created = await tx.medicine.create({
+              data: {
+                code: newCode,
+                name: row.name,
+                activeIngredient: row.activeIngredient || "Đang cập nhật",
+                unit: row.unit || "Hộp",
+                importPrice: row.unitPrice,
+                sellPrice: row.sellPrice > 0 ? row.sellPrice : row.unitPrice,
+                minStock: 10,
+              },
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                isActive: true,
+                importPrice: true,
+              },
+            });
+            med = created;
+            medByCode.set(created.code.toUpperCase(), created);
+            medByName.set(created.name.trim().toLowerCase(), created);
+            createdMedicinesCount += 1;
+          }
+
+          itemsToImport.push({
+            medicineId: med.id,
+            batchNumber: row.batchNumber,
+            expiryDate: row.expiryDate,
+            quantity: row.quantity,
+            unitPrice: row.unitPrice,
+          });
         }
-        const created = await prisma.medicine.create({
-          data: {
-            code: newCode,
-            name: row.name,
-            activeIngredient: row.activeIngredient || "Đang cập nhật",
-            unit: row.unit || "Hộp",
-            importPrice: row.unitPrice,
-            sellPrice: row.sellPrice > 0 ? row.sellPrice : row.unitPrice,
-            minStock: 10,
-          },
-          select: {
-            id: true,
-            code: true,
-            name: true,
-            isActive: true,
-            importPrice: true,
-          },
+
+        const receipt = await createImportReceiptTx(tx, {
+          type: "OPENING_STOCK",
+          supplierName: "Tồn kho đầu kỳ",
+          importDate,
+          note,
+          items: itemsToImport,
         });
-        med = created;
-        medByCode.set(created.code.toUpperCase(), created);
-        medByName.set(created.name.trim().toLowerCase(), created);
-        createdMedicinesCount += 1;
-      }
 
-      itemsToImport.push({
-        medicineId: med.id,
-        batchNumber: row.batchNumber,
-        expiryDate: row.expiryDate,
-        quantity: row.quantity,
-        unitPrice: row.unitPrice,
-      });
-    }
-
-    const receipt = await createImportReceipt({
-      type: receiptType,
-      supplierName:
-        receiptType === "AUDIT" ? "Điều chỉnh kiểm kê" : "Tồn kho đầu kỳ",
-      importDate,
-      note,
-      items: itemsToImport,
-    });
-
-    return NextResponse.json(
-      {
-        receipt,
-        importedRows: itemsToImport.length,
-        createdMedicinesCount,
+        const restoredCodes = Array.from(restoredCodesSet);
+        return {
+          receipt,
+          importedRows: itemsToImport.length,
+          createdMedicinesCount,
+          restoredMedicinesCount: restoredCodes.length,
+          restoredCodes,
+        };
       },
-      { status: 201 }
+      { timeout: 30000, maxWait: 10000 }
     );
+
+    return NextResponse.json(result, { status: 201 });
   } catch (error) {
     console.error("POST /api/opening-stock/import-excel error:", error);
     const message =

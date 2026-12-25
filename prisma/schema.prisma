@@ -27,6 +27,7 @@ model Medicine {
   importItems      ImportItem[]
   saleItems        SaleItem[]
   stockLogs        StockTransaction[]
+  auditItems       InventoryAuditItem[]
 
   @@index([name])
   @@index([isActive])
@@ -73,10 +74,11 @@ model MedicineBatch {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  medicine     Medicine           @relation(fields: [medicineId], references: [id])
+  medicine     Medicine             @relation(fields: [medicineId], references: [id])
   importItems  ImportItem[]
   saleItems    SaleItem[]
   stockLogs    StockTransaction[]
+  auditItems   InventoryAuditItem[]
 
   // Nếu nhập thêm cùng thuốc, cùng số lô và cùng HSD thì tự động cộng dồn vào lô này
   @@unique([medicineId, batchNumber, expiryDate])
@@ -85,11 +87,11 @@ model MedicineBatch {
   @@index([expiryDate])
 }
 
-/// 4. Phiếu nhập kho / Tồn đầu kỳ / Điều chỉnh kiểm kê
+/// 4. Phiếu nhập kho / Tồn đầu kỳ (phiếu mới chỉ tạo IMPORT | OPENING_STOCK; giữ AUDIT để đọc dữ liệu cũ nếu có)
 model ImportReceipt {
   id           String       @id @default(cuid())
   code         String       @unique // Mã phiếu (VD: PN-20261221-001, TDK-20261225-001)
-  type         String       @default("IMPORT") // "IMPORT" | "OPENING_STOCK" | "AUDIT"
+  type         String       @default("IMPORT") // "IMPORT" | "OPENING_STOCK" (giữ "AUDIT" để đọc dữ liệu cũ)
   supplierId   String?
   supplierName String       // Lưu snapshot tên NCC hiển thị nhanh kể cả khi nhập tự do
   importDate   DateTime     @default(now())
@@ -176,4 +178,46 @@ model StockTransaction {
   @@index([createdAt])
   @@index([type, createdAt])
   @@index([medicineId, createdAt])
+}
+
+/// 9. Phiên kiểm kê thực tế & cân bằng kho (AUDIT)
+model InventoryAudit {
+  id                   String               @id @default(cuid())
+  code                 String               @unique // KK-YYYYMMDD-XXX
+  auditDate            DateTime             @default(now())
+  note                 String?
+  totalItems           Int                  // Số dòng có chênh lệch
+  totalDifferenceQty   Int                  // Tổng chênh lệch có dấu
+  totalDifferenceValue Int                  // Tổng (chênh lệch * giá vốn lô), có dấu
+  createdById          String?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  items                InventoryAuditItem[]
+
+  @@index([auditDate])
+}
+
+/// 10. Chi tiết từng lô thuốc được điều chỉnh trong phiên kiểm kê
+model InventoryAuditItem {
+  id              String         @id @default(cuid())
+  auditId         String
+  medicineId      String
+  batchId         String
+  batchNumber     String
+  expiryDate      DateTime
+  systemQty       Int            // Tồn hệ thống trước kiểm kê
+  actualQty       Int            // Tồn thực tế đếm được
+  differenceQty   Int            // actualQty - systemQty
+  unitCost        Int            // Giá vốn của lô
+  differenceValue Int            // differenceQty * unitCost
+  reason          String?
+  createdAt       DateTime       @default(now())
+
+  audit           InventoryAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  medicine        Medicine       @relation(fields: [medicineId], references: [id])
+  batch           MedicineBatch  @relation(fields: [batchId], references: [id])
+
+  @@index([medicineId])
+  @@index([batchId])
 }
