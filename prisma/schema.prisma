@@ -132,23 +132,42 @@ model ImportItem {
   @@index([batchId])
 }
 
+enum PaymentMethod {
+  CASH
+  TRANSFER
+}
+
+enum InvoiceStatus {
+  COMPLETED
+  VOIDED
+}
+
 /// 6. Hóa đơn bán lẻ / Phiếu xuất kho (POS)
 model SaleInvoice {
-  id           String     @id @default(cuid())
-  code         String     @unique // Mã hóa đơn (VD: HD-20261221-001)
-  customerName String     @default("Khách lẻ")
-  saleDate     DateTime   @default(now())
-  totalAmount  BigInt     // Tổng doanh thu hóa đơn (VNĐ)
-  note         String?
-  createdById  String?    // Dự phòng cho phân quyền người dùng sau này
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id            String        @id @default(cuid())
+  code          String        @unique // Mã hóa đơn (VD: HD-20261221-0001)
+  customerName  String        @default("Khách lẻ")
+  saleDate      DateTime      @default(now())
+  totalAmount   BigInt        // Tổng doanh thu hóa đơn (VNĐ)
+  paymentMethod PaymentMethod @default(CASH)
+  status        InvoiceStatus @default(COMPLETED)
+  voidedAt      DateTime?
+  voidReason    String?
+  voidedById    String?
+  note          String?
+  createdById   String?       // Người lập hóa đơn
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
-  createdBy    User?      @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  items        SaleItem[]
+  createdBy     User?         @relation("CreatedSaleInvoices", fields: [createdById], references: [id], onDelete: SetNull)
+  voidedBy      User?         @relation("VoidedSaleInvoices", fields: [voidedById], references: [id], onDelete: SetNull)
+  items         SaleItem[]
 
   @@index([saleDate])
+  @@index([status, saleDate])
+  @@index([paymentMethod, saleDate])
   @@index([createdById])
+  @@index([voidedById])
 }
 
 /// 7. Chi tiết hóa đơn bán (truy vết chính xác từng lô đã xuất theo FEFO)
@@ -268,10 +287,22 @@ model User {
   createdAt    DateTime @default(now())
 
   importReceipts    ImportReceipt[]
-  saleInvoices      SaleInvoice[]
+  saleInvoices      SaleInvoice[]      @relation("CreatedSaleInvoices")
+  voidedInvoices    SaleInvoice[]      @relation("VoidedSaleInvoices")
   stockTransactions StockTransaction[]
   inventoryAudits   InventoryAudit[]
 
   @@index([role])
   @@index([isActive])
+}
+
+/// 13. Cấu hình thông tin nhà thuốc (tự động in lên hóa đơn bán lẻ)
+model PharmacySetting {
+  id         String   @id @default("default")
+  name       String   @default("Nhà thuốc PharmaStock")
+  address    String   @default("")
+  phone      String   @default("")
+  gppCode    String   @default("")
+  footerNote String   @default("Cảm ơn quý khách đã mua hàng! Vui lòng kiểm tra thuốc và hạn sử dụng trước khi rời quầy.")
+  updatedAt  DateTime @updatedAt
 }

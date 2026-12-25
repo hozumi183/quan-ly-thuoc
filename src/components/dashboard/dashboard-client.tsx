@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { TransactionTypeBadge } from "@/components/ui/transaction-type-badge";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -89,8 +89,25 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
               {formatVND(kpis.todayRevenue)}
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              {kpis.todayInvoiceCount} hóa đơn
+              {kpis.todayInvoiceCount} hóa đơn hợp lệ
             </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
+              <span>
+                TM:{" "}
+                <strong className="text-foreground">
+                  {formatVND(kpis.todayCashRevenue)}
+                </strong>{" "}
+                ({kpis.todayCashCount})
+              </span>
+              <span>•</span>
+              <span>
+                CK:{" "}
+                <strong className="text-foreground">
+                  {formatVND(kpis.todayTransferRevenue)}
+                </strong>{" "}
+                ({kpis.todayTransferCount})
+              </span>
+            </div>
           </CardContent>
         </Card>
 
@@ -202,10 +219,11 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base">Biến động gần đây</CardTitle>
-              <Link href="/transactions">
-                <Button variant="ghost" size="sm">
-                  Tất cả <ArrowRight className="h-3.5 w-3.5" />
-                </Button>
+              <Link
+                href="/transactions"
+                className={buttonVariants({ variant: "ghost", size: "sm" })}
+              >
+                Tất cả <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
           </CardHeader>
@@ -221,11 +239,13 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
                   const iconStyle =
                     act.type === "EXPORT"
                       ? "bg-sky-100 text-sky-700"
-                      : act.type === "OPENING_STOCK"
-                        ? "bg-violet-100 text-violet-700"
-                        : act.type === "AUDIT"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-blue-100 text-blue-700";
+                      : act.type === "VOID"
+                        ? "bg-red-100 text-red-700"
+                        : act.type === "OPENING_STOCK"
+                          ? "bg-violet-100 text-violet-700"
+                          : act.type === "AUDIT"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-blue-100 text-blue-700";
 
                   return (
                     <div
@@ -292,11 +312,12 @@ export function DashboardClient({ data }: { data: DashboardDataDTO }) {
                 <AlertTriangle className="h-4 w-4 text-amber-600" />
                 Thuốc sắp hết hàng
               </CardTitle>
-              <Link href="/imports">
-                <Button variant="outline" size="sm">
-                  <PackagePlus className="h-4 w-4" />
-                  Nhập hàng
-                </Button>
+              <Link
+                href="/imports"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                <PackagePlus className="h-4 w-4" />
+                Nhập hàng
               </Link>
             </div>
           </CardHeader>

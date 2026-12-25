@@ -6,13 +6,15 @@ export type StockTransactionType =
   | "IMPORT"
   | "OPENING_STOCK"
   | "AUDIT"
-  | "EXPORT";
+  | "EXPORT"
+  | "VOID";
 
 export const TRANSACTION_TYPE_LABELS: Record<StockTransactionType, string> = {
   IMPORT: "Nhập hàng mới",
   OPENING_STOCK: "Tồn đầu kỳ",
   AUDIT: "Kiểm kê điều chỉnh",
   EXPORT: "Xuất bán",
+  VOID: "Hủy hóa đơn",
 };
 
 export interface TransactionFilterParams {
@@ -48,10 +50,12 @@ export interface TransactionSummaryDTO {
   openingCount: number;
   auditCount: number;
   exportCount: number;
+  voidCount: number;
   totalImportAmount: number; // Chỉ tính IMPORT (Nhập hàng mới)
   totalOpeningAmount: number; // Chỉ tính OPENING_STOCK (Tồn đầu kỳ)
   totalAuditAmount: number; // Chỉ tính AUDIT (Kiểm kê điều chỉnh, có dấu ±)
-  totalExportAmount: number; // Chỉ tính EXPORT (Xuất bán)
+  totalExportAmount: number; // Doanh thu xuất bán ròng (đã trừ VOID khi không lọc riêng VOID)
+  totalVoidAmount: number; // Giá trị hóa đơn đã hủy (số âm)
 }
 
 export interface TransactionPaginationDTO {
@@ -88,7 +92,12 @@ type RawTransactionRow = Prisma.StockTransactionGetPayload<{
 }>;
 
 function normalizeTxType(raw: string): StockTransactionType {
-  if (raw === "OPENING_STOCK" || raw === "AUDIT" || raw === "EXPORT") {
+  if (
+    raw === "OPENING_STOCK" ||
+    raw === "AUDIT" ||
+    raw === "EXPORT" ||
+    raw === "VOID"
+  ) {
     return raw;
   }
   return "IMPORT";
@@ -105,13 +114,16 @@ function buildTransactionWhere(
     filters?.type === "IMPORT" ||
     filters?.type === "OPENING_STOCK" ||
     filters?.type === "AUDIT" ||
-    filters?.type === "EXPORT"
+    filters?.type === "EXPORT" ||
+    filters?.type === "VOID"
   ) {
     typeWhere = filters.type;
   } else if (filters?.type === "ALL_INBOUND") {
     typeWhere = { in: ["IMPORT", "OPENING_STOCK", "AUDIT"] };
   } else if (filters?.type === "OPENING_AND_AUDIT") {
     typeWhere = { in: ["OPENING_STOCK", "AUDIT"] };
+  } else if (filters?.type === "EXPORT_AND_VOID") {
+    typeWhere = { in: ["EXPORT", "VOID"] };
   }
 
   const createdAtFilter: Prisma.DateTimeFilter = {};
@@ -202,10 +214,12 @@ export async function getFilteredTransactions(
   let openingCount = 0;
   let auditCount = 0;
   let exportCount = 0;
+  let voidCount = 0;
   let totalImportAmount = 0;
   let totalOpeningAmount = 0;
   let totalAuditAmount = 0;
-  let totalExportAmount = 0;
+  let grossExportAmount = 0;
+  let totalVoidAmount = 0;
 
   for (const group of grouped) {
     const type = normalizeTxType(group.type);
@@ -214,7 +228,10 @@ export async function getFilteredTransactions(
 
     if (type === "EXPORT") {
       exportCount += count;
-      totalExportAmount += sum;
+      grossExportAmount += sum;
+    } else if (type === "VOID") {
+      voidCount += count;
+      totalVoidAmount += sum;
     } else if (type === "OPENING_STOCK") {
       openingCount += count;
       totalOpeningAmount += sum;
@@ -227,8 +244,11 @@ export async function getFilteredTransactions(
     }
   }
 
-  const totalCount = importCount + openingCount + auditCount + exportCount;
+  const totalCount =
+    importCount + openingCount + auditCount + exportCount + voidCount;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const totalExportAmount =
+    filters?.type === "VOID" ? 0 : grossExportAmount + totalVoidAmount;
 
   return {
     transactions: rows.map(mapTransactionRow),
@@ -238,10 +258,12 @@ export async function getFilteredTransactions(
       openingCount,
       auditCount,
       exportCount,
+      voidCount,
       totalImportAmount,
       totalOpeningAmount,
       totalAuditAmount,
       totalExportAmount,
+      totalVoidAmount,
     },
     pagination: {
       page,

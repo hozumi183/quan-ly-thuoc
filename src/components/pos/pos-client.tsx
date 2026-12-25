@@ -13,13 +13,18 @@ import {
   Printer,
   Receipt,
   Banknote,
+  Landmark,
+  Ban,
 } from "lucide-react";
 import { allocateFefoBatches } from "@/lib/fefo";
 import { getTodayDateOnlyUtc } from "@/lib/date-vn";
-import type {
-  PosMedicineDTO,
-  SaleInvoiceDTO,
+import {
+  PAYMENT_METHOD_LABELS,
+  type PaymentMethod,
+  type PosMedicineDTO,
+  type SaleInvoiceDTO,
 } from "@/lib/validations/sale";
+import type { PharmacySettingDTO } from "@/lib/validations/settings";
 import {
   formatDate,
   formatDateTime,
@@ -57,6 +62,8 @@ import {
 interface PosClientProps {
   initialMedicines: PosMedicineDTO[];
   initialInvoices: SaleInvoiceDTO[];
+  pharmacySetting: PharmacySettingDTO;
+  isAdmin: boolean;
 }
 
 interface CartItem {
@@ -69,6 +76,8 @@ const QUICK_CASH_AMOUNTS = [50_000, 100_000, 200_000, 500_000] as const;
 export function PosClient({
   initialMedicines,
   initialInvoices,
+  pharmacySetting,
+  isAdmin,
 }: PosClientProps) {
   const router = useRouter();
   const [medicines, setMedicines] = useState<PosMedicineDTO[]>(initialMedicines);
@@ -79,12 +88,17 @@ export function PosClient({
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [customerName, setCustomerName] = useState("");
   const [note, setNote] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
   const [customerPaid, setCustomerPaid] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [viewingInvoice, setViewingInvoice] = useState<SaleInvoiceDTO | null>(
     null
   );
+  const [voidTarget, setVoidTarget] = useState<SaleInvoiceDTO | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+  const [voidError, setVoidError] = useState<string | null>(null);
+  const [voiding, setVoiding] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const checkoutFormRef = useRef<HTMLFormElement | null>(null);
@@ -181,13 +195,23 @@ export function PosClient({
 
       if (e.key === "F9") {
         e.preventDefault();
-        if (!viewingInvoice && !submitting && cart.length > 0 && !hasStockError) {
+        if (
+          !viewingInvoice &&
+          !voidTarget &&
+          !submitting &&
+          cart.length > 0 &&
+          !hasStockError
+        ) {
           checkoutFormRef.current?.requestSubmit();
         }
         return;
       }
 
       if (e.key === "Escape") {
+        if (voidTarget) {
+          setVoidTarget(null);
+          return;
+        }
         if (viewingInvoice) {
           setViewingInvoice(null);
           return;
@@ -204,7 +228,7 @@ export function PosClient({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [viewingInvoice, submitting, cart.length, hasStockError, search]);
+  }, [viewingInvoice, voidTarget, submitting, cart.length, hasStockError, search]);
 
   function clearQtyDraft(medicineId: string) {
     setQtyDrafts((prev) => {
@@ -414,6 +438,7 @@ export function PosClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           customerName: customerName.trim() || "Khách lẻ",
+          paymentMethod,
           note: note.trim() || null,
           items: normalizedCart,
         }),
@@ -430,17 +455,70 @@ export function PosClient({
       setQtyDrafts({});
       setCustomerName("");
       setNote("");
+      setPaymentMethod("CASH");
       setCustomerPaid("");
       await refreshPosData();
       router.refresh();
       setViewingInvoice(data.invoice);
       toast.success(
-        `Đã lập hóa đơn ${data.invoice.code} và tự động trừ kho theo FEFO.`
+        `Đã lập hóa đơn ${data.invoice.code} (${PAYMENT_METHOD_LABELS[data.invoice.paymentMethod as PaymentMethod] ?? "Tiền mặt"}) và tự động trừ kho theo FEFO.`
       );
     } catch {
       toast.error("Không thể kết nối máy chủ. Vui lòng thử lại.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function openVoidDialog(inv: SaleInvoiceDTO) {
+    setVoidTarget(inv);
+    setVoidReason("");
+    setVoidError(null);
+  }
+
+  async function handleConfirmVoid(e: React.FormEvent) {
+    e.preventDefault();
+    if (!voidTarget) return;
+
+    const trimmed = voidReason.trim();
+    if (trimmed.length < 3) {
+      setVoidError("Vui lòng nhập lý do hủy hóa đơn (tối thiểu 3 ký tự).");
+      return;
+    }
+
+    setVoiding(true);
+    setVoidError(null);
+
+    try {
+      const res = await fetch(`/api/sales/${voidTarget.id}/void`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voidReason: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const msg = data.error ?? "Không thể hủy hóa đơn này.";
+        setVoidError(msg);
+        toast.error(msg);
+        return;
+      }
+
+      const voidedInv = data.invoice as SaleInvoiceDTO;
+      setVoidTarget(null);
+      setVoidReason("");
+      if (viewingInvoice?.id === voidedInv.id) {
+        setViewingInvoice(voidedInv);
+      }
+      await refreshPosData();
+      router.refresh();
+      toast.success(
+        `Đã hủy hóa đơn ${voidedInv.code} và hoàn tồn kho về đúng từng lô đã xuất.`
+      );
+    } catch {
+      setVoidError("Lỗi kết nối máy chủ. Vui lòng thử lại.");
+      toast.error("Lỗi kết nối máy chủ.");
+    } finally {
+      setVoiding(false);
     }
   }
 
@@ -724,7 +802,7 @@ export function PosClient({
                   </div>
                 )}
 
-                {/* Tổng tiền, Khách đưa / Tiền thừa & Nút thanh toán */}
+                {/* Tổng tiền, Phương thức thanh toán, Khách đưa / Tiền thừa & Nút thanh toán */}
                 <div className="border-t border-border pt-3 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-medium text-muted-foreground">
@@ -735,7 +813,43 @@ export function PosClient({
                     </span>
                   </div>
 
-                  {cart.length > 0 && (
+                  {/* Chọn nhanh phương thức thanh toán */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">
+                      Phương thức thanh toán
+                    </Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod("CASH")}
+                        className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                          paymentMethod === "CASH"
+                            ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                            : "border-border bg-card text-muted-foreground hover:bg-muted"
+                        }`}
+                      >
+                        <Banknote className="h-4 w-4" />
+                        Tiền mặt
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod("TRANSFER");
+                          setCustomerPaid("");
+                        }}
+                        className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                          paymentMethod === "TRANSFER"
+                            ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                            : "border-border bg-card text-muted-foreground hover:bg-muted"
+                        }`}
+                      >
+                        <Landmark className="h-4 w-4" />
+                        Chuyển khoản
+                      </button>
+                    </div>
+                  </div>
+
+                  {cart.length > 0 && paymentMethod === "CASH" && (
                     <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <Label
@@ -835,6 +949,7 @@ export function PosClient({
                   <TableHead>Mã hóa đơn</TableHead>
                   <TableHead>Thời gian</TableHead>
                   <TableHead>Khách hàng</TableHead>
+                  <TableHead>Thanh toán</TableHead>
                   <TableHead className="text-right">Số dòng lô</TableHead>
                   <TableHead className="text-right">Tổng tiền</TableHead>
                   <TableHead className="text-right">Thao tác</TableHead>
@@ -844,49 +959,94 @@ export function PosClient({
                 {invoices.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={6}
+                      colSpan={7}
                       className="h-24 text-center text-muted-foreground"
                     >
                       Chưa có hóa đơn bán lẻ nào.
                     </TableCell>
                   </TableRow>
                 ) : (
-                  invoices.map((inv) => (
-                    <TableRow key={inv.id}>
-                      <TableCell className="font-mono text-xs font-semibold text-primary">
-                        {inv.code}
-                      </TableCell>
-                      <TableCell className="text-xs whitespace-nowrap">
-                        {formatDateTime(inv.saleDate)}
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-sm font-medium">
-                          {inv.customerName}
-                        </div>
-                        {inv.note && (
-                          <div className="text-xs text-muted-foreground truncate max-w-xs">
-                            {inv.note}
+                  invoices.map((inv) => {
+                    const isVoided = inv.status === "VOIDED";
+                    return (
+                      <TableRow
+                        key={inv.id}
+                        className={isVoided ? "bg-red-50/40" : undefined}
+                      >
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`font-mono text-xs font-semibold ${
+                                isVoided
+                                  ? "line-through text-muted-foreground"
+                                  : "text-primary"
+                              }`}
+                            >
+                              {inv.code}
+                            </span>
+                            {isVoided && (
+                              <Badge
+                                variant="destructive"
+                                className="text-[10px] px-1.5 py-0"
+                              >
+                                Đã hủy
+                              </Badge>
+                            )}
                           </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right text-xs">
-                        {inv.items.length} dòng
-                      </TableCell>
-                      <TableCell className="text-right font-semibold text-sm whitespace-nowrap">
-                        {formatVND(inv.totalAmount)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setViewingInvoice(inv)}
+                        </TableCell>
+                        <TableCell className="text-xs whitespace-nowrap">
+                          {formatDateTime(inv.saleDate)}
+                        </TableCell>
+                        <TableCell>
+                          <div className="text-sm font-medium">
+                            {inv.customerName}
+                          </div>
+                          {inv.note && (
+                            <div className="text-xs text-muted-foreground truncate max-w-xs">
+                              {inv.note}
+                            </div>
+                          )}
+                          {isVoided && inv.voidReason && (
+                            <div className="text-xs text-red-600 truncate max-w-xs">
+                              Lý do hủy: {inv.voidReason}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <Badge
+                            variant={
+                              inv.paymentMethod === "TRANSFER"
+                                ? "secondary"
+                                : "outline"
+                            }
+                            className="text-[11px]"
+                          >
+                            {PAYMENT_METHOD_LABELS[inv.paymentMethod]}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-right text-xs">
+                          {inv.items.length} dòng
+                        </TableCell>
+                        <TableCell
+                          className={`text-right font-semibold text-sm whitespace-nowrap ${
+                            isVoided ? "line-through text-muted-foreground" : ""
+                          }`}
                         >
-                          <Eye className="h-4 w-4" />
-                          Chi tiết
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                          {formatVND(inv.totalAmount)}
+                        </TableCell>
+                        <TableCell className="text-right whitespace-nowrap">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setViewingInvoice(inv)}
+                          >
+                            <Eye className="h-4 w-4" />
+                            Chi tiết
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
                 )}
               </TableBody>
             </Table>
@@ -899,10 +1059,26 @@ export function PosClient({
         <section className="hidden print:block print-receipt">
           <div className="text-center pb-2 mb-2 border-b border-dashed border-black">
             <h1 className="text-sm font-bold uppercase tracking-wide">
-              Nhà thuốc PharmaStock
+              {pharmacySetting.name}
             </h1>
-            <p className="text-xs font-semibold uppercase mt-0.5">
+            {pharmacySetting.address && (
+              <p className="text-[10px] mt-0.5">{pharmacySetting.address}</p>
+            )}
+            {(pharmacySetting.phone || pharmacySetting.gppCode) && (
+              <p className="text-[10px]">
+                {[
+                  pharmacySetting.phone ? `ĐT: ${pharmacySetting.phone}` : "",
+                  pharmacySetting.gppCode
+                    ? `GPP: ${pharmacySetting.gppCode}`
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" • ")}
+              </p>
+            )}
+            <p className="text-xs font-semibold uppercase mt-1">
               Hóa đơn bán lẻ
+              {viewingInvoice.status === "VOIDED" ? " (ĐÃ HỦY)" : ""}
             </p>
           </div>
 
@@ -921,6 +1097,12 @@ export function PosClient({
               <span>Khách hàng:</span>
               <span className="font-medium">{viewingInvoice.customerName}</span>
             </div>
+            <div className="flex justify-between gap-2">
+              <span>Thanh toán:</span>
+              <span>
+                {PAYMENT_METHOD_LABELS[viewingInvoice.paymentMethod]}
+              </span>
+            </div>
             {viewingInvoice.createdByName && (
               <div className="flex justify-between gap-2">
                 <span>Người lập:</span>
@@ -931,6 +1113,12 @@ export function PosClient({
               <div className="flex justify-between gap-2">
                 <span>Ghi chú:</span>
                 <span className="text-right">{viewingInvoice.note}</span>
+              </div>
+            )}
+            {viewingInvoice.status === "VOIDED" && viewingInvoice.voidReason && (
+              <div className="flex justify-between gap-2 font-semibold">
+                <span>Lý do hủy:</span>
+                <span className="text-right">{viewingInvoice.voidReason}</span>
               </div>
             )}
           </div>
@@ -981,9 +1169,13 @@ export function PosClient({
             <span>{formatVND(viewingInvoice.totalAmount)}</span>
           </div>
 
-          <div className="text-center mt-4 pt-2 border-t border-dashed border-black text-[10px]">
-            <p>Cảm ơn quý khách đã mua hàng!</p>
-            <p>Vui lòng kiểm tra thuốc và hạn sử dụng trước khi rời quầy.</p>
+          <div className="text-center mt-4 pt-2 border-t border-dashed border-black text-[10px] space-y-0.5">
+            {pharmacySetting.footerNote
+              .split("\n")
+              .filter((line) => line.trim().length > 0)
+              .map((line, index) => (
+                <p key={index}>{line}</p>
+              ))}
           </div>
         </section>
       )}
@@ -995,9 +1187,25 @@ export function PosClient({
         size="lg"
       >
         <DialogHeader onClose={() => setViewingInvoice(null)}>
-          <DialogTitle>
-            Hóa đơn bán lẻ — {viewingInvoice?.code}
-          </DialogTitle>
+          <div className="flex items-center gap-2 flex-wrap">
+            <DialogTitle>
+              Hóa đơn bán lẻ — {viewingInvoice?.code}
+            </DialogTitle>
+            {viewingInvoice && (
+              <Badge
+                variant={
+                  viewingInvoice.paymentMethod === "TRANSFER"
+                    ? "secondary"
+                    : "outline"
+                }
+              >
+                {PAYMENT_METHOD_LABELS[viewingInvoice.paymentMethod]}
+              </Badge>
+            )}
+            {viewingInvoice?.status === "VOIDED" && (
+              <Badge variant="destructive">Đã hủy</Badge>
+            )}
+          </div>
           <DialogDescription>
             Khách hàng: {viewingInvoice?.customerName} • Thời gian:{" "}
             {viewingInvoice ? formatDateTime(viewingInvoice.saleDate) : ""}
@@ -1007,6 +1215,28 @@ export function PosClient({
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
+          {viewingInvoice?.status === "VOIDED" && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700 space-y-1">
+              <p className="font-semibold">
+                Hóa đơn đã được hủy và hoàn tồn kho về đúng các lô đã xuất.
+              </p>
+              {viewingInvoice.voidReason && (
+                <p>Lý do: {viewingInvoice.voidReason}</p>
+              )}
+              <p className="text-[11px] text-red-600/90">
+                {viewingInvoice.voidedByName
+                  ? `Người hủy: ${viewingInvoice.voidedByName}`
+                  : ""}
+                {viewingInvoice.voidedByName && viewingInvoice.voidedAt
+                  ? " • "
+                  : ""}
+                {viewingInvoice.voidedAt
+                  ? `Thời điểm hủy: ${formatDateTime(viewingInvoice.voidedAt)}`
+                  : ""}
+              </p>
+            </div>
+          )}
+
           {viewingInvoice?.note && (
             <div className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
               Ghi chú: {viewingInvoice.note}
@@ -1056,22 +1286,98 @@ export function PosClient({
 
           <div className="flex justify-between items-center pt-2 border-t border-border text-sm">
             <span className="font-medium">Tổng tiền thanh toán:</span>
-            <span className="text-base font-bold text-primary">
+            <span
+              className={`text-base font-bold ${
+                viewingInvoice?.status === "VOIDED"
+                  ? "line-through text-muted-foreground"
+                  : "text-primary"
+              }`}
+            >
               {viewingInvoice ? formatVND(viewingInvoice.totalAmount) : ""}
             </span>
           </div>
         </DialogBody>
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => window.print()}
-          >
-            <Printer className="h-4 w-4" />
-            In hóa đơn
-          </Button>
-          <Button onClick={() => setViewingInvoice(null)}>Đóng</Button>
+        <DialogFooter className="flex-wrap justify-between gap-2">
+          <div>
+            {isAdmin && viewingInvoice?.status === "COMPLETED" && (
+              <Button
+                type="button"
+                variant="outline"
+                className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                onClick={() => openVoidDialog(viewingInvoice)}
+              >
+                <Ban className="h-4 w-4" />
+                Hủy hóa đơn
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => window.print()}
+            >
+              <Printer className="h-4 w-4" />
+              In hóa đơn
+            </Button>
+            <Button onClick={() => setViewingInvoice(null)}>Đóng</Button>
+          </div>
         </DialogFooter>
+      </Dialog>
+
+      {/* Dialog Xác nhận Hủy hóa đơn (chỉ ADMIN) */}
+      <Dialog
+        open={Boolean(voidTarget)}
+        onOpenChange={(open) => !open && !voiding && setVoidTarget(null)}
+        size="sm"
+      >
+        <DialogHeader onClose={() => !voiding && setVoidTarget(null)}>
+          <DialogTitle>Xác nhận hủy hóa đơn</DialogTitle>
+          <DialogDescription>
+            Hủy hóa đơn <strong className="font-mono">{voidTarget?.code}</strong>{" "}
+            sẽ hoàn trả toàn bộ số lượng thuốc về đúng từng lô đã xuất và loại
+            trừ khỏi doanh thu.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleConfirmVoid}>
+          <DialogBody className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="void-reason">Lý do hủy hóa đơn *</Label>
+              <Input
+                id="void-reason"
+                value={voidReason}
+                onChange={(e) => {
+                  setVoidReason(e.target.value);
+                  if (voidError) setVoidError(null);
+                }}
+                placeholder="VD: Khách đổi/trả hàng, lập nhầm số lượng..."
+                maxLength={300}
+                autoFocus
+                required
+              />
+            </div>
+
+            {voidError && (
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {voidError}
+              </div>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={voiding}
+              onClick={() => setVoidTarget(null)}
+            >
+              Đóng
+            </Button>
+            <Button type="submit" variant="destructive" disabled={voiding}>
+              <Ban className="h-4 w-4" />
+              {voiding ? "Đang hủy..." : "Xác nhận hủy"}
+            </Button>
+          </DialogFooter>
+        </form>
       </Dialog>
     </div>
   );

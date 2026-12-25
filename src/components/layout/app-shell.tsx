@@ -11,6 +11,7 @@ import {
   ShoppingCart,
   History,
   Users,
+  Settings,
   Menu,
   X,
   Cross,
@@ -22,7 +23,7 @@ import {
 import { cn } from "@/lib/utils";
 import { formatFullDateVn } from "@/lib/date-vn";
 import { ROLE_LABELS, type AuthUserDTO } from "@/lib/validations/auth";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ChangePasswordDialog } from "@/components/auth/change-password-dialog";
 
@@ -69,6 +70,12 @@ const NAV_ITEMS: NavItem[] = [
     href: "/users",
     label: "Quản lý tài khoản",
     icon: Users,
+    adminOnly: true,
+  },
+  {
+    href: "/settings",
+    label: "Cài đặt nhà thuốc",
+    icon: Settings,
     adminOnly: true,
   },
 ];
@@ -268,17 +275,19 @@ export function AppShell({
             >
               {todayFormatted}
             </span>
-            <Link href="/imports">
-              <Button variant="outline" size="sm" className="hidden sm:inline-flex">
-                <PackagePlus className="h-4 w-4" />
-                Nhập kho
-              </Button>
+            <Link
+              href="/imports"
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "hidden sm:inline-flex"
+              )}
+            >
+              <PackagePlus className="h-4 w-4" />
+              Nhập kho
             </Link>
-            <Link href="/pos">
-              <Button size="sm">
-                <ShoppingCart className="h-4 w-4" />
-                Bán hàng
-              </Button>
+            <Link href="/pos" className={buttonVariants({ size: "sm" })}>
+              <ShoppingCart className="h-4 w-4" />
+              Bán hàng
             </Link>
           </div>
         </header>

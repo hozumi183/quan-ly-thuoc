@@ -43,7 +43,7 @@ export interface DailyTrendPoint {
 
 export interface RecentActivityDTO {
   id: string;
-  type: "IMPORT" | "OPENING_STOCK" | "AUDIT" | "EXPORT";
+  type: "IMPORT" | "OPENING_STOCK" | "AUDIT" | "EXPORT" | "VOID";
   referenceCode: string;
   medicineName: string;
   medicineUnit: string;
@@ -59,6 +59,10 @@ export interface DashboardDataDTO {
     activeBatchesCount: number;
     todayRevenue: number;
     todayInvoiceCount: number;
+    todayCashRevenue: number;
+    todayCashCount: number;
+    todayTransferRevenue: number;
+    todayTransferCount: number;
     monthRevenue: number;
     monthInvoiceCount: number;
     lowStockCount: number;
@@ -100,6 +104,7 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
     activeBatchesCount,
     lowStockRows,
     todaySalesAgg,
+    todaySalesByMethod,
     monthSalesAgg,
     expiringOrExpiredBatches,
     dailyRevenueRows,
@@ -136,12 +141,27 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
       ORDER BY COALESCE(SUM(b."remainingQty"), 0) ASC, m."name" ASC
     `,
     prisma.saleInvoice.aggregate({
-      where: { saleDate: { gte: startOfTodayVn } },
+      where: {
+        saleDate: { gte: startOfTodayVn },
+        status: "COMPLETED",
+      },
+      _sum: { totalAmount: true },
+      _count: { id: true },
+    }),
+    prisma.saleInvoice.groupBy({
+      by: ["paymentMethod"],
+      where: {
+        saleDate: { gte: startOfTodayVn },
+        status: "COMPLETED",
+      },
       _sum: { totalAmount: true },
       _count: { id: true },
     }),
     prisma.saleInvoice.aggregate({
-      where: { saleDate: { gte: startOfMonthVn } },
+      where: {
+        saleDate: { gte: startOfMonthVn },
+        status: "COMPLETED",
+      },
       _sum: { totalAmount: true },
       _count: { id: true },
     }),
@@ -156,15 +176,16 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
           select: { code: true, name: true, unit: true },
         },
       },
-      orderBy: [{ expiryDate: "asc" }],
+      orderBy: [{ expiryDate: "asc" }, { id: "asc" }],
     }),
-    // Tổng hợp doanh thu 7 ngày theo lịch Việt Nam (UTC+7) trực tiếp tại PostgreSQL
+    // Tổng hợp doanh thu 7 ngày theo lịch Việt Nam (UTC+7) trực tiếp tại PostgreSQL (loại trừ hóa đơn VOIDED)
     prisma.$queryRaw<DailySumSqlRow[]>`
       SELECT
         TO_CHAR("saleDate" + INTERVAL '7 hours', 'YYYY-MM-DD') AS "dateKey",
         COALESCE(SUM("totalAmount"), 0) AS "total"
       FROM "SaleInvoice"
       WHERE "saleDate" >= ${sevenDaysAgoVn}
+        AND "status" = 'COMPLETED'
       GROUP BY 1
     `,
     // Tổng hợp chi phí nhập hàng mới (IMPORT) 7 ngày theo lịch Việt Nam (UTC+7) tại PostgreSQL
@@ -263,11 +284,13 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
     const normalizedType: RecentActivityDTO["type"] =
       log.type === "EXPORT"
         ? "EXPORT"
-        : log.type === "OPENING_STOCK"
-          ? "OPENING_STOCK"
-          : log.type === "AUDIT"
-            ? "AUDIT"
-            : "IMPORT";
+        : log.type === "VOID"
+          ? "VOID"
+          : log.type === "OPENING_STOCK"
+            ? "OPENING_STOCK"
+            : log.type === "AUDIT"
+              ? "AUDIT"
+              : "IMPORT";
 
     return {
       id: log.id,
@@ -282,12 +305,31 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
     };
   });
 
+  let todayCashRevenue = 0;
+  let todayCashCount = 0;
+  let todayTransferRevenue = 0;
+  let todayTransferCount = 0;
+
+  for (const row of todaySalesByMethod) {
+    if (row.paymentMethod === "TRANSFER") {
+      todayTransferRevenue = Number(row._sum.totalAmount ?? 0);
+      todayTransferCount = row._count.id;
+    } else {
+      todayCashRevenue = Number(row._sum.totalAmount ?? 0);
+      todayCashCount = row._count.id;
+    }
+  }
+
   return {
     kpis: {
       totalMedicines,
       activeBatchesCount,
       todayRevenue: Number(todaySalesAgg._sum.totalAmount ?? 0),
       todayInvoiceCount: todaySalesAgg._count.id,
+      todayCashRevenue,
+      todayCashCount,
+      todayTransferRevenue,
+      todayTransferCount,
       monthRevenue: Number(monthSalesAgg._sum.totalAmount ?? 0),
       monthInvoiceCount: monthSalesAgg._count.id,
       lowStockCount: lowStockMedicines.length,

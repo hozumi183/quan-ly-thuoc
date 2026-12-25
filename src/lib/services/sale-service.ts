@@ -9,10 +9,11 @@ import {
   getTodayDateOnlyUtc,
   normalizeExpiryDateUtc,
 } from "@/lib/date-vn";
-import type {
-  CreateSaleInvoiceInput,
-  PosMedicineDTO,
-  SaleInvoiceDTO,
+import {
+  PAYMENT_METHOD_LABELS,
+  type CreateSaleInvoiceInput,
+  type PosMedicineDTO,
+  type SaleInvoiceDTO,
 } from "@/lib/validations/sale";
 
 export async function createSaleInvoice(
@@ -60,7 +61,7 @@ export async function createSaleInvoice(
               remainingQty: { gt: 0 },
               expiryDate: { gte: todayExpiry },
             },
-            orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
+            orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
           },
         },
       });
@@ -132,12 +133,15 @@ export async function createSaleInvoice(
       }
 
       // 3. Tạo Hóa đơn bán lẻ
+      const paymentMethod = input.paymentMethod ?? "CASH";
       const invoice = await tx.saleInvoice.create({
         data: {
           code: invoiceCode,
           customerName: input.customerName,
           saleDate: now,
           totalAmount: BigInt(totalAmount),
+          paymentMethod,
+          status: "COMPLETED",
           note: input.note?.trim() || null,
           createdById: createdById ?? null,
         },
@@ -189,7 +193,7 @@ export async function createSaleInvoice(
           unitPrice: line.unitPrice,
           totalAmount: BigInt(line.subtotal),
           balanceAfter: line.balanceAfter,
-          note: `Bán lẻ - ${invoice.customerName}`,
+          note: `Bán lẻ (${PAYMENT_METHOD_LABELS[paymentMethod]}) - ${invoice.customerName}`,
           createdById: createdById ?? null,
           createdAt: now,
         })),
@@ -217,9 +221,171 @@ export async function createSaleInvoice(
         customerName: invoice.customerName,
         saleDate: invoice.saleDate.toISOString(),
         totalAmount: Number(invoice.totalAmount),
+        paymentMethod: invoice.paymentMethod,
+        status: invoice.status,
+        voidedAt: null,
+        voidReason: null,
+        voidedByName: null,
         note: invoice.note,
         createdByName: invoice.createdBy?.fullName ?? null,
         items: createdItems,
+      };
+    },
+    { timeout: 15000, maxWait: 5000 }
+  );
+}
+
+/**
+ * Hủy hóa đơn bán lẻ (VOID — chỉ ADMIN):
+ * - Chỉ cho hủy hóa đơn đang ở trạng thái COMPLETED kèm lý do bắt buộc.
+ * - Hoàn trả đúng số lượng về đúng từng `batchId` đã xuất theo FEFO.
+ * - Ghi sổ StockTransaction loại "VOID" với totalAmount âm để báo cáo loại trừ doanh thu.
+ */
+export async function voidSaleInvoice(
+  invoiceId: string,
+  voidReason: string,
+  voidedById: string
+): Promise<SaleInvoiceDTO> {
+  const now = new Date();
+  const todayExpiry = getTodayDateOnlyUtc(now);
+  const trimmedReason = voidReason.trim();
+
+  return prisma.$transaction(
+    async (tx) => {
+      const invoice = await tx.saleInvoice.findUnique({
+        where: { id: invoiceId },
+        include: {
+          createdBy: { select: { fullName: true } },
+          items: {
+            include: {
+              medicine: { select: { code: true, name: true, unit: true } },
+              batch: { select: { id: true, batchNumber: true, expiryDate: true } },
+            },
+          },
+        },
+      });
+
+      if (!invoice) {
+        throw new AppError("Không tìm thấy hóa đơn cần hủy.", 404);
+      }
+
+      if (invoice.status === "VOIDED") {
+        throw new AppError("Hóa đơn này đã được hủy trước đó.", 409);
+      }
+
+      // Cập nhật trạng thái nguyên tử để tránh hủy trùng 2 lần song song
+      const updatedHeader = await tx.saleInvoice.updateMany({
+        where: { id: invoiceId, status: "COMPLETED" },
+        data: {
+          status: "VOIDED",
+          voidedAt: now,
+          voidReason: trimmedReason,
+          voidedById,
+        },
+      });
+
+      if (updatedHeader.count === 0) {
+        throw new AppError("Hóa đơn vừa được hủy bởi phiên thao tác khác.", 409);
+      }
+
+      const sortedBatchIds = Array.from(
+        new Set(invoice.items.map((item) => item.batchId))
+      ).sort();
+      const uniqueMedicineIds = Array.from(
+        new Set(invoice.items.map((item) => item.medicineId))
+      );
+
+      if (sortedBatchIds.length > 0) {
+        await tx.$queryRaw`
+          SELECT "id"
+          FROM "MedicineBatch"
+          WHERE "id" IN (${Prisma.join(sortedBatchIds)})
+          ORDER BY "id" ASC
+          FOR UPDATE
+        `;
+      }
+
+      const initialValidGroups = await tx.medicineBatch.groupBy({
+        by: ["medicineId"],
+        where: {
+          medicineId: { in: uniqueMedicineIds },
+          remainingQty: { gt: 0 },
+          expiryDate: { gte: todayExpiry },
+        },
+        _sum: { remainingQty: true },
+      });
+
+      const validBalanceMap = new Map<string, number>(
+        initialValidGroups.map((g) => [g.medicineId, g._sum.remainingQty ?? 0])
+      );
+
+      const voidLogs: Prisma.StockTransactionCreateManyInput[] = [];
+
+      for (const item of invoice.items) {
+        await tx.medicineBatch.update({
+          where: { id: item.batchId },
+          data: {
+            remainingQty: { increment: item.quantity },
+          },
+        });
+
+        const batchExpiry = normalizeExpiryDateUtc(item.batch.expiryDate);
+        let balanceAfter = validBalanceMap.get(item.medicineId) ?? 0;
+        if (batchExpiry >= todayExpiry) {
+          balanceAfter += item.quantity;
+          validBalanceMap.set(item.medicineId, balanceAfter);
+        }
+
+        voidLogs.push({
+          type: "VOID",
+          referenceCode: invoice.code,
+          medicineId: item.medicineId,
+          batchId: item.batchId,
+          quantityChange: item.quantity,
+          unitPrice: item.unitPrice,
+          totalAmount: -item.subtotal,
+          balanceAfter,
+          note: `Hủy hóa đơn (${trimmedReason})`,
+          createdById: voidedById,
+          createdAt: now,
+        });
+      }
+
+      if (voidLogs.length > 0) {
+        await tx.stockTransaction.createMany({ data: voidLogs });
+      }
+
+      const voidedByUser = await tx.user.findUnique({
+        where: { id: voidedById },
+        select: { fullName: true },
+      });
+
+      return {
+        id: invoice.id,
+        code: invoice.code,
+        customerName: invoice.customerName,
+        saleDate: invoice.saleDate.toISOString(),
+        totalAmount: Number(invoice.totalAmount),
+        paymentMethod: invoice.paymentMethod,
+        status: "VOIDED",
+        voidedAt: now.toISOString(),
+        voidReason: trimmedReason,
+        voidedByName: voidedByUser?.fullName ?? null,
+        note: invoice.note,
+        createdByName: invoice.createdBy?.fullName ?? null,
+        items: invoice.items.map((item) => ({
+          id: item.id,
+          medicineId: item.medicineId,
+          medicineCode: item.medicine.code,
+          medicineName: item.medicine.name,
+          medicineUnit: item.medicine.unit,
+          batchNumber: item.batch.batchNumber,
+          expiryDate: item.batch.expiryDate.toISOString(),
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          unitCost: item.unitCost,
+          subtotal: Number(item.subtotal),
+        })),
       };
     },
     { timeout: 15000, maxWait: 5000 }
@@ -239,15 +405,16 @@ export async function getPosPageData(): Promise<{
       include: {
         batches: {
           where: { remainingQty: { gt: 0 } },
-          orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
+          orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
         },
       },
     }),
     prisma.saleInvoice.findMany({
-      orderBy: [{ saleDate: "desc" }, { createdAt: "desc" }],
+      orderBy: [{ saleDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       take: 30,
       include: {
         createdBy: { select: { fullName: true } },
+        voidedBy: { select: { fullName: true } },
         items: {
           include: {
             medicine: { select: { code: true, name: true, unit: true } },
@@ -275,6 +442,7 @@ export async function getPosPageData(): Promise<{
           expiryDate: b.expiryDate.toISOString(),
           remainingQty: b.remainingQty,
           daysUntilExpiry: getDaysBetweenUtc(todayExpiry, batchExpiry),
+          createdAt: b.createdAt.toISOString(),
         });
       }
     }
@@ -299,6 +467,11 @@ export async function getPosPageData(): Promise<{
     customerName: inv.customerName,
     saleDate: inv.saleDate.toISOString(),
     totalAmount: Number(inv.totalAmount),
+    paymentMethod: inv.paymentMethod,
+    status: inv.status,
+    voidedAt: inv.voidedAt ? inv.voidedAt.toISOString() : null,
+    voidReason: inv.voidReason,
+    voidedByName: inv.voidedBy?.fullName ?? null,
     note: inv.note,
     createdByName: inv.createdBy?.fullName ?? null,
     items: inv.items.map((item) => ({

@@ -45,7 +45,8 @@ type TypeFilter =
   | "IMPORT"
   | "OPENING_STOCK"
   | "AUDIT"
-  | "EXPORT";
+  | "EXPORT"
+  | "VOID";
 
 export function TransactionsClient({
   initialTransactions,
@@ -246,6 +247,7 @@ export function TransactionsClient({
                   { key: "OPENING_STOCK", label: "Tồn đầu kỳ" },
                   { key: "AUDIT", label: "Kiểm kê" },
                   { key: "EXPORT", label: "Xuất bán" },
+                  { key: "VOID", label: "Hủy hóa đơn" },
                 ] as { key: TypeFilter; label: string }[]
               ).map((tab) => {
                 const active = type === tab.key;
@@ -318,6 +320,7 @@ export function TransactionsClient({
             <p className="text-[11px] text-muted-foreground mt-0.5">
               {summary.importCount} nhập mới • {summary.openingCount} đầu kỳ •{" "}
               {summary.auditCount} kiểm kê • {summary.exportCount} xuất bán
+              {summary.voidCount > 0 ? ` • ${summary.voidCount} hủy HĐ` : ""}
             </p>
             {summary.auditCount > 0 && (
               <p className="text-[11px] text-amber-700 mt-0.5 font-medium">
@@ -350,11 +353,16 @@ export function TransactionsClient({
         <Card>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground">
-              Xuất bán
+              Xuất bán (ròng)
             </p>
             <p className="text-xl font-bold text-primary mt-1">
               {formatVND(summary.totalExportAmount)}
             </p>
+            {summary.voidCount > 0 && (
+              <p className="text-[11px] text-red-600 mt-0.5 font-medium">
+                Đã hủy: {summary.voidCount} dòng ({formatVND(summary.totalVoidAmount)})
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>

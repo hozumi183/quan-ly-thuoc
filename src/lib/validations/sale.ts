@@ -1,7 +1,21 @@
 import { z } from "zod";
 
+export const PAYMENT_METHODS = ["CASH", "TRANSFER"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  CASH: "Tiền mặt",
+  TRANSFER: "Chuyển khoản",
+};
+
+export const INVOICE_STATUSES = ["COMPLETED", "VOIDED"] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
 export const saleItemInputSchema = z.object({
-  medicineId: z.string().min(1, "Vui lòng chọn thuốc").max(50, "Mã định danh thuốc không hợp lệ"),
+  medicineId: z
+    .string()
+    .min(1, "Vui lòng chọn thuốc")
+    .max(50, "Mã định danh thuốc không hợp lệ"),
   quantity: z.coerce
     .number()
     .int("Số lượng bán phải là số nguyên")
@@ -16,6 +30,7 @@ export const createSaleInvoiceSchema = z.object({
     .max(150, "Tên khách hàng quá dài")
     .optional()
     .transform((v) => (v && v.length > 0 ? v : "Khách lẻ")),
+  paymentMethod: z.enum(PAYMENT_METHODS).optional().default("CASH"),
   note: z.string().trim().max(500).optional().nullable(),
   items: z
     .array(saleItemInputSchema)
@@ -23,7 +38,20 @@ export const createSaleInvoiceSchema = z.object({
     .max(200, "Mỗi hóa đơn tối đa 200 mặt hàng"),
 });
 
-export type CreateSaleInvoiceInput = z.infer<typeof createSaleInvoiceSchema>;
+export const voidSaleInvoiceSchema = z.object({
+  voidReason: z
+    .string()
+    .trim()
+    .min(3, "Vui lòng nhập lý do hủy hóa đơn (tối thiểu 3 ký tự)")
+    .max(300, "Lý do hủy hóa đơn tối đa 300 ký tự"),
+});
+
+export type CreateSaleInvoiceInput = Omit<
+  z.infer<typeof createSaleInvoiceSchema>,
+  "paymentMethod"
+> & {
+  paymentMethod?: PaymentMethod;
+};
 
 export interface PosBatchDTO {
   id: string;
@@ -31,6 +59,7 @@ export interface PosBatchDTO {
   expiryDate: string;
   remainingQty: number;
   daysUntilExpiry: number;
+  createdAt: string;
 }
 
 export interface PosMedicineDTO {
@@ -66,6 +95,11 @@ export interface SaleInvoiceDTO {
   customerName: string;
   saleDate: string;
   totalAmount: number;
+  paymentMethod: PaymentMethod;
+  status: InvoiceStatus;
+  voidedAt: string | null;
+  voidReason: string | null;
+  voidedByName?: string | null;
   note: string | null;
   createdByName?: string | null;
   items: SaleInvoiceItemDTO[];

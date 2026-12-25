@@ -71,7 +71,9 @@ export function allocateFefoBatches(
     .sort((a, b) => {
       const diff = a.expiryDateObj.getTime() - b.expiryDateObj.getTime();
       if (diff !== 0) return diff;
-      return a.createdAtObj.getTime() - b.createdAtObj.getTime();
+      const createdDiff = a.createdAtObj.getTime() - b.createdAtObj.getTime();
+      if (createdDiff !== 0) return createdDiff;
+      return a.id.localeCompare(b.id);
     });
 
   const totalAvailable = validBatches.reduce((sum, b) => sum + b.remainingQty, 0);

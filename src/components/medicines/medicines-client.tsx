@@ -247,7 +247,7 @@ export function MedicinesClient({
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`rounded-full px-1.5 py-0.2 text-[11px] ${
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] ${
                       active
                         ? "bg-white/20 text-primary-foreground"
                         : "bg-muted text-foreground"

@@ -23,6 +23,10 @@ const TYPE_CONFIG: Record<
     label: "Xuất bán",
     className: "border-slate-200 bg-slate-100 text-slate-700",
   },
+  VOID: {
+    label: "Hủy hóa đơn",
+    className: "border-red-200 bg-red-50 text-red-700",
+  },
 };
 
 export function TransactionTypeBadge({

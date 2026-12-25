@@ -702,7 +702,7 @@ export function OpeningStockClient({
                   id="opening-note"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  placeholder="VD: Kiểm kê tồn cuối năm 2026"
+                  placeholder={`VD: Kiểm kê tồn đầu kỳ ${new Date().getFullYear()}`}
                 />
               </div>
             </div>

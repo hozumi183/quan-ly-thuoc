@@ -10,7 +10,7 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/logout",
   "/api/health",
 ]);
-const ADMIN_ONLY_PAGE_PREFIXES = ["/users", "/opening-stock"];
+const ADMIN_ONLY_PAGE_PREFIXES = ["/users", "/opening-stock", "/settings"];
 
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
