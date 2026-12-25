@@ -229,7 +229,7 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
 
   const recentActivities: RecentActivityDTO[] = recentLogs.map((log) => ({
     id: log.id,
-    type: log.type === "IMPORT" ? "IMPORT" : "EXPORT",
+    type: log.type === "EXPORT" ? "EXPORT" : "IMPORT",
     referenceCode: log.referenceCode,
     medicineName: log.medicine.name,
     medicineUnit: log.medicine.unit,

@@ -1,5 +1,18 @@
 import { prisma } from "@/lib/prisma";
 
+export type StockTransactionType =
+  | "IMPORT"
+  | "OPENING_STOCK"
+  | "AUDIT"
+  | "EXPORT";
+
+export const TRANSACTION_TYPE_LABELS: Record<StockTransactionType, string> = {
+  IMPORT: "Nhập hàng mới",
+  OPENING_STOCK: "Tồn đầu kỳ",
+  AUDIT: "Điều chỉnh kiểm kê",
+  EXPORT: "Xuất bán",
+};
+
 export interface TransactionFilterParams {
   q?: string;
   type?: string;
@@ -9,7 +22,7 @@ export interface TransactionFilterParams {
 
 export interface StockTransactionDTO {
   id: string;
-  type: "IMPORT" | "EXPORT";
+  type: StockTransactionType;
   referenceCode: string;
   medicineId: string;
   medicineCode: string;
@@ -48,6 +61,13 @@ function parseDateBoundary(
     : new Date(year, month, day, 0, 0, 0, 0);
 }
 
+function normalizeTxType(raw: string): StockTransactionType {
+  if (raw === "OPENING_STOCK" || raw === "AUDIT" || raw === "EXPORT") {
+    return raw;
+  }
+  return "IMPORT";
+}
+
 export async function getFilteredTransactions(
   filters?: TransactionFilterParams
 ): Promise<{
@@ -56,10 +76,20 @@ export async function getFilteredTransactions(
 }> {
   const fromDate = parseDateBoundary(filters?.from, false);
   const toDate = parseDateBoundary(filters?.to, true);
-  const typeFilter =
-    filters?.type === "IMPORT" || filters?.type === "EXPORT"
-      ? filters.type
-      : undefined;
+
+  let typeWhere: string | { in: string[] } | undefined;
+  if (
+    filters?.type === "IMPORT" ||
+    filters?.type === "OPENING_STOCK" ||
+    filters?.type === "AUDIT" ||
+    filters?.type === "EXPORT"
+  ) {
+    typeWhere = filters.type;
+  } else if (filters?.type === "ALL_INBOUND") {
+    typeWhere = { in: ["IMPORT", "OPENING_STOCK", "AUDIT"] };
+  } else if (filters?.type === "OPENING_AND_AUDIT") {
+    typeWhere = { in: ["OPENING_STOCK", "AUDIT"] };
+  }
 
   const createdAtFilter: { gte?: Date; lte?: Date } = {};
   if (fromDate) createdAtFilter.gte = fromDate;
@@ -67,7 +97,7 @@ export async function getFilteredTransactions(
 
   const rows = await prisma.stockTransaction.findMany({
     where: {
-      ...(typeFilter ? { type: typeFilter } : {}),
+      ...(typeWhere ? { type: typeWhere } : {}),
       ...(Object.keys(createdAtFilter).length > 0
         ? { createdAt: createdAtFilter }
         : {}),
@@ -112,13 +142,13 @@ export async function getFilteredTransactions(
   let totalExportAmount = 0;
 
   const transactions: StockTransactionDTO[] = filteredRows.map((r) => {
-    const type: "IMPORT" | "EXPORT" = r.type === "IMPORT" ? "IMPORT" : "EXPORT";
-    if (type === "IMPORT") {
-      importCount++;
-      totalImportAmount += r.totalAmount;
-    } else {
+    const type = normalizeTxType(r.type);
+    if (type === "EXPORT") {
       exportCount++;
       totalExportAmount += r.totalAmount;
+    } else {
+      importCount++;
+      totalImportAmount += r.totalAmount;
     }
 
     return {

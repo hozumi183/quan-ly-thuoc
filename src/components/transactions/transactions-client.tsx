@@ -9,9 +9,10 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
 } from "lucide-react";
-import type {
-  StockTransactionDTO,
-  TransactionSummaryDTO,
+import {
+  TRANSACTION_TYPE_LABELS,
+  type StockTransactionDTO,
+  type TransactionSummaryDTO,
 } from "@/lib/services/transaction-service";
 import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
@@ -33,7 +34,11 @@ interface TransactionsClientProps {
   initialSummary: TransactionSummaryDTO;
 }
 
-type TypeFilter = "ALL" | "IMPORT" | "EXPORT";
+type TypeFilter =
+  | "ALL"
+  | "IMPORT"
+  | "OPENING_AND_AUDIT"
+  | "EXPORT";
 
 export function TransactionsClient({
   initialTransactions,
@@ -176,8 +181,9 @@ export function TransactionsClient({
               {(
                 [
                   { key: "ALL", label: "Tất cả giao dịch" },
-                  { key: "IMPORT", label: "Chỉ Nhập kho" },
-                  { key: "EXPORT", label: "Chỉ Xuất bán" },
+                  { key: "IMPORT", label: "Nhập hàng mới" },
+                  { key: "OPENING_AND_AUDIT", label: "Tồn đầu kỳ / Kiểm kê" },
+                  { key: "EXPORT", label: "Xuất bán" },
                 ] as { key: TypeFilter; label: string }[]
               ).map((tab) => {
                 const active = type === tab.key;
@@ -300,22 +306,32 @@ export function TransactionsClient({
                 </TableRow>
               ) : (
                 transactions.map((tx) => {
-                  const isImport = tx.type === "IMPORT";
+                  const isInbound = tx.type !== "EXPORT";
                   return (
                     <TableRow key={tx.id}>
                       <TableCell className="text-xs whitespace-nowrap">
                         {formatDateTime(tx.createdAt)}
                       </TableCell>
-                      <TableCell>
-                        {isImport ? (
+                      <TableCell className="whitespace-nowrap">
+                        {tx.type === "IMPORT" ? (
                           <Badge variant="success" className="gap-1">
                             <ArrowDownLeft className="h-3 w-3" />
-                            Nhập kho
+                            {TRANSACTION_TYPE_LABELS[tx.type]}
+                          </Badge>
+                        ) : tx.type === "OPENING_STOCK" ? (
+                          <Badge variant="outline" className="gap-1 border-teal-300 text-teal-700 bg-teal-50">
+                            <ArrowDownLeft className="h-3 w-3" />
+                            {TRANSACTION_TYPE_LABELS[tx.type]}
+                          </Badge>
+                        ) : tx.type === "AUDIT" ? (
+                          <Badge variant="warning" className="gap-1">
+                            <ArrowDownLeft className="h-3 w-3" />
+                            {TRANSACTION_TYPE_LABELS[tx.type]}
                           </Badge>
                         ) : (
                           <Badge variant="secondary" className="gap-1">
                             <ArrowUpRight className="h-3 w-3" />
-                            Xuất bán
+                            {TRANSACTION_TYPE_LABELS[tx.type]}
                           </Badge>
                         )}
                       </TableCell>
@@ -341,7 +357,7 @@ export function TransactionsClient({
                       </TableCell>
                       <TableCell
                         className={`text-right font-semibold text-sm whitespace-nowrap ${
-                          isImport ? "text-emerald-700" : "text-sky-700"
+                          isInbound ? "text-emerald-700" : "text-sky-700"
                         }`}
                       >
                         {tx.quantityChange > 0 ? "+" : ""}

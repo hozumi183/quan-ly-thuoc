@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+export const RECEIPT_TYPES = ["IMPORT", "OPENING_STOCK", "AUDIT"] as const;
+export type ImportReceiptType = (typeof RECEIPT_TYPES)[number];
+
+export const RECEIPT_TYPE_LABELS: Record<ImportReceiptType, string> = {
+  IMPORT: "Nhập hàng mới",
+  OPENING_STOCK: "Tồn đầu kỳ",
+  AUDIT: "Điều chỉnh kiểm kê",
+};
+
 export const importItemInputSchema = z.object({
   medicineId: z.string().min(1, "Vui lòng chọn thuốc"),
   batchNumber: z
@@ -23,20 +32,36 @@ export const importItemInputSchema = z.object({
 });
 
 export const createImportReceiptSchema = z.object({
+  type: z.enum(RECEIPT_TYPES).optional().default("IMPORT"),
   supplierId: z.string().optional().nullable(),
   supplierName: z
     .string()
     .trim()
-    .min(2, "Vui lòng chọn hoặc nhập tên nhà cung cấp")
-    .max(150, "Tên nhà cung cấp quá dài"),
+    .max(150, "Tên nhà cung cấp quá dài")
+    .optional()
+    .default(""),
   importDate: z.string().optional(),
   note: z.string().trim().max(500).optional().nullable(),
   items: z
     .array(importItemInputSchema)
     .min(1, "Phiếu nhập phải có ít nhất 1 dòng thuốc"),
+}).superRefine((data, ctx) => {
+  if (data.type === "IMPORT" && data.supplierName.trim().length < 2) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["supplierName"],
+      message: "Vui lòng chọn hoặc nhập tên nhà cung cấp",
+    });
+  }
 });
 
-export type CreateImportReceiptInput = z.infer<typeof createImportReceiptSchema>;
+export type CreateImportReceiptInput = Omit<
+  z.infer<typeof createImportReceiptSchema>,
+  "type" | "supplierName"
+> & {
+  type?: ImportReceiptType;
+  supplierName?: string;
+};
 
 export interface ImportReceiptItemDTO {
   id: string;
@@ -54,6 +79,7 @@ export interface ImportReceiptItemDTO {
 export interface ImportReceiptDTO {
   id: string;
   code: string;
+  type: ImportReceiptType;
   supplierId: string | null;
   supplierName: string;
   importDate: string;

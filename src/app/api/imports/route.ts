@@ -1,13 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createImportReceiptSchema } from "@/lib/validations/import";
+import {
+  createImportReceiptSchema,
+  RECEIPT_TYPES,
+  type ImportReceiptType,
+} from "@/lib/validations/import";
 import {
   createImportReceipt,
   getImportPageData,
 } from "@/lib/services/import-service";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const data = await getImportPageData();
+    const { searchParams } = new URL(request.url);
+    const rawTypes = searchParams.get("types");
+    const validTypes = rawTypes
+      ? rawTypes
+          .split(",")
+          .map((t) => t.trim())
+          .filter((t): t is ImportReceiptType =>
+            (RECEIPT_TYPES as readonly string[]).includes(t)
+          )
+      : undefined;
+
+    const data = await getImportPageData(
+      validTypes && validTypes.length > 0 ? { types: validTypes } : undefined
+    );
     return NextResponse.json(data);
   } catch (error) {
     console.error("GET /api/imports error:", error);

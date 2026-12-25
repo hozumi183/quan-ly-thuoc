@@ -349,7 +349,7 @@ async function runQaSuite() {
     assert.equal(exportRows[exportRows.length - 1][0], "Tổng cộng");
     assert.equal(exportRows[exportRows.length - 1][7], 20, "Tổng SL xuất phải bằng 20");
     assert.equal(importRows[importRows.length - 1][0], "Tổng cộng");
-    assert.equal(importRows[importRows.length - 1][7], 90, "Tổng SL nhập phải bằng 50+10+20+5+5 = 90");
+    assert.equal(importRows[importRows.length - 1][8], 90, "Tổng SL nhập phải bằng 50+10+20+5+5 = 90");
 
     // Kiểm tra CSV Nhập kho & Xuất bán tách riêng + UTF-8 BOM (raw bytes EF BB BF) + ngày ISO
     const reqCsvImport = new NextRequest(

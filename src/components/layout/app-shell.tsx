@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Pill,
   PackagePlus,
+  ClipboardCheck,
   ShoppingCart,
   History,
   Menu,
@@ -34,6 +35,12 @@ const NAV_ITEMS = [
     label: "Nhập kho",
     description: "Lập phiếu nhập theo lô & HSD",
     icon: PackagePlus,
+  },
+  {
+    href: "/opening-stock",
+    label: "Kiểm kê / Tồn đầu kỳ",
+    description: "Nhập tồn đầu kỳ, kiểm kê & import Excel",
+    icon: ClipboardCheck,
   },
   {
     href: "/pos",

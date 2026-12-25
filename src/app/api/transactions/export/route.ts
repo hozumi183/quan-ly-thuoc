@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import {
   getFilteredTransactions,
+  TRANSACTION_TYPE_LABELS,
   type StockTransactionDTO,
 } from "@/lib/services/transaction-service";
 
@@ -55,29 +56,108 @@ function buildRowsForType(
   dataRows: (string | number)[][];
   totalRow: (string | number)[];
   minWidths: number[];
+  textDateCols: number[];
+  numericCols: number[];
 } {
   const isImport = kind === "IMPORT";
 
+  let totalQty = 0;
+  let totalAmount = 0;
+
+  if (isImport) {
+    // Sheet / CSV Nhập kho: bổ sung cột "Loại phiếu" (Nhập hàng mới / Tồn đầu kỳ / Điều chỉnh kiểm kê)
+    const headers = [
+      "Thời gian",
+      "Loại phiếu",
+      "Mã phiếu",
+      "Mã thuốc",
+      "Tên thuốc",
+      "ĐVT",
+      "Số lô",
+      "Hạn sử dụng",
+      "Số lượng nhập",
+      "Đơn giá (VNĐ)",
+      "Thành tiền (VNĐ)",
+      "Tồn sau giao dịch",
+      "Ghi chú",
+    ];
+
+    const minWidths = [22, 20, 22, 14, 30, 10, 18, 16, 18, 18, 22, 20, 30];
+
+    const dataRows: (string | number)[][] = rows.map((t) => {
+      const absQty = Math.abs(t.quantityChange);
+      totalQty += absQty;
+      totalAmount += t.totalAmount;
+
+      const timeText =
+        dateStyle === "vn"
+          ? formatVnDateTime(t.createdAt)
+          : formatIsoDateTime(t.createdAt);
+      const expiryText =
+        dateStyle === "vn"
+          ? formatVnDate(t.expiryDate)
+          : formatIsoDate(t.expiryDate);
+
+      return [
+        timeText,
+        TRANSACTION_TYPE_LABELS[t.type],
+        t.referenceCode,
+        t.medicineCode,
+        t.medicineName,
+        t.medicineUnit,
+        t.batchNumber,
+        expiryText,
+        absQty,
+        t.unitPrice,
+        t.totalAmount,
+        t.balanceAfter,
+        t.note ?? "",
+      ];
+    });
+
+    const totalRow: (string | number)[] = [
+      "Tổng cộng",
+      "",
+      `${rows.length} dòng`,
+      "",
+      "",
+      "",
+      "",
+      "",
+      totalQty,
+      "",
+      totalAmount,
+      "",
+      "",
+    ];
+
+    return {
+      headers,
+      dataRows,
+      totalRow,
+      minWidths,
+      textDateCols: [0, 7],
+      numericCols: [8, 9, 10, 11],
+    };
+  }
+
+  // Sheet / CSV Xuất bán
   const headers = [
     "Thời gian",
-    isImport ? "Mã phiếu nhập" : "Mã hóa đơn",
+    "Mã hóa đơn",
     "Mã thuốc",
     "Tên thuốc",
     "ĐVT",
     "Số lô",
     "Hạn sử dụng",
-    isImport ? "Số lượng nhập" : "Số lượng xuất",
+    "Số lượng xuất",
     "Đơn giá (VNĐ)",
     "Thành tiền (VNĐ)",
     "Tồn sau giao dịch",
     "Ghi chú",
   ];
 
-  // Độ rộng cột rộng rãi để tiêu đề và giá trị số/ngày không bị cắt chữ hoặc ########
   const minWidths = [22, 22, 14, 30, 10, 18, 16, 18, 18, 22, 20, 30];
-
-  let totalQty = 0;
-  let totalAmount = 0;
 
   const dataRows: (string | number)[][] = rows.map((t) => {
     const absQty = Math.abs(t.quantityChange);
@@ -124,27 +204,28 @@ function buildRowsForType(
     "",
   ];
 
-  return { headers, dataRows, totalRow, minWidths };
+  return {
+    headers,
+    dataRows,
+    totalRow,
+    minWidths,
+    textDateCols: [0, 6],
+    numericCols: [7, 8, 9, 10],
+  };
 }
 
 function buildExcelSheet(
   rows: StockTransactionDTO[],
   kind: "IMPORT" | "EXPORT"
 ): XLSX.WorkSheet {
-  const { headers, dataRows, totalRow, minWidths } = buildRowsForType(
-    rows,
-    kind,
-    "vn"
-  );
+  const { headers, dataRows, totalRow, minWidths, textDateCols, numericCols } =
+    buildRowsForType(rows, kind, "vn");
 
   const aoa: (string | number)[][] = [headers, ...dataRows, totalRow];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
 
-  // Ép kiểu chuỗi tường minh (t: 's', z: '@') cho cột Thời gian (cột 0) và Hạn sử dụng (cột 6)
+  // Ép kiểu chuỗi tường minh (t: 's', z: '@') cho cột Thời gian và Hạn sử dụng
   // để Excel không tự parse nhầm sang MM/DD/YYYY
-  const textDateCols = [0, 6];
-  const numericCols = [7, 8, 9, 10];
-
   for (let r = 1; r < aoa.length; r++) {
     for (const c of textDateCols) {
       const addr = XLSX.utils.encode_cell({ r, c });
@@ -192,12 +273,12 @@ export async function GET(request: NextRequest) {
     const to = searchParams.get("to") ?? undefined;
     const stamp = getFileDateStamp();
 
-    // 1. Xuất Excel (.xlsx) gồm 2 sheet riêng: Sheet 1 "Xuat ban", Sheet 2 "Nhap kho"
+    // 1. Xuất Excel (.xlsx) gồm 2 sheet riêng: Sheet 1 "Xuat ban", Sheet 2 "Nhap kho" (kèm cột Loại phiếu)
     if (format === "xlsx" || format === "excel") {
       const { transactions } = await getFilteredTransactions({ q, from, to });
 
       const exportRows = transactions.filter((t) => t.type === "EXPORT");
-      const importRows = transactions.filter((t) => t.type === "IMPORT");
+      const importRows = transactions.filter((t) => t.type !== "EXPORT");
 
       const workbook = XLSX.utils.book_new();
       const exportSheet = buildExcelSheet(exportRows, "EXPORT");
@@ -221,7 +302,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // 2. Xuất CSV tách riêng Nhập kho hoặc Xuất bán (UTF-8 BOM, ngày chuẩn ISO YYYY-MM-DD)
+    // 2. Xuất CSV tách riêng Nhập kho (gồm Nhập hàng mới + Tồn đầu kỳ + Kiểm kê) hoặc Xuất bán
     const isImportScope = scope === "import";
     const kind: "IMPORT" | "EXPORT" = isImportScope ? "IMPORT" : "EXPORT";
     const filename = isImportScope
@@ -232,7 +313,7 @@ export async function GET(request: NextRequest) {
       q,
       from,
       to,
-      type: kind,
+      type: isImportScope ? "ALL_INBOUND" : "EXPORT",
     });
 
     const { headers, dataRows, totalRow } = buildRowsForType(

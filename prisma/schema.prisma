@@ -85,10 +85,11 @@ model MedicineBatch {
   @@index([expiryDate])
 }
 
-/// 4. Phiếu nhập kho
+/// 4. Phiếu nhập kho / Tồn đầu kỳ / Điều chỉnh kiểm kê
 model ImportReceipt {
   id           String       @id @default(cuid())
-  code         String       @unique // Mã phiếu nhập (VD: PN-20261221-001)
+  code         String       @unique // Mã phiếu (VD: PN-20261221-001, TDK-20261225-001)
+  type         String       @default("IMPORT") // "IMPORT" | "OPENING_STOCK" | "AUDIT"
   supplierId   String?
   supplierName String       // Lưu snapshot tên NCC hiển thị nhanh kể cả khi nhập tự do
   importDate   DateTime     @default(now())
@@ -102,6 +103,7 @@ model ImportReceipt {
   items        ImportItem[]
 
   @@index([importDate])
+  @@index([type, importDate])
 }
 
 /// 5. Chi tiết phiếu nhập kho
@@ -156,8 +158,8 @@ model SaleItem {
 /// 8. Nhật ký biến động kho (Sổ cái thống nhất cho tra cứu & xuất CSV/Excel)
 model StockTransaction {
   id             String        @id @default(cuid())
-  type           String        // "IMPORT" | "EXPORT"
-  referenceCode  String        // Mã phiếu nhập (PN-...) hoặc Mã hóa đơn (HD-...)
+  type           String        // "IMPORT" | "OPENING_STOCK" | "AUDIT" | "EXPORT"
+  referenceCode  String        // Mã phiếu nhập (PN-..., TDK-..., KK-...) hoặc Mã hóa đơn (HD-...)
   medicineId     String
   batchId        String
   quantityChange Int           // Dương (+qty) khi nhập, Âm (-qty) khi xuất

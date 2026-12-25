@@ -10,10 +10,11 @@ import {
   AlertCircle,
   Calendar,
 } from "lucide-react";
-import type {
-  ImportReceiptDTO,
-  MedicineOptionDTO,
-  SupplierDTO,
+import {
+  RECEIPT_TYPE_LABELS,
+  type ImportReceiptDTO,
+  type MedicineOptionDTO,
+  type SupplierDTO,
 } from "@/lib/validations/import";
 import { formatDate, formatVND } from "@/lib/utils";
 import {
@@ -101,6 +102,21 @@ export function ImportsClient({
   const [viewingReceipt, setViewingReceipt] = useState<ImportReceiptDTO | null>(
     null
   );
+  const [receiptTypeFilter, setReceiptTypeFilter] = useState<
+    "ALL" | "IMPORT" | "OPENING_AND_AUDIT"
+  >("ALL");
+
+  const filteredReceipts = useMemo(() => {
+    if (receiptTypeFilter === "IMPORT") {
+      return receipts.filter((r) => r.type === "IMPORT");
+    }
+    if (receiptTypeFilter === "OPENING_AND_AUDIT") {
+      return receipts.filter(
+        (r) => r.type === "OPENING_STOCK" || r.type === "AUDIT"
+      );
+    }
+    return receipts;
+  }, [receipts, receiptTypeFilter]);
 
   const medicineMap = useMemo(
     () => new Map(medicines.map((m) => [m.id, m])),
@@ -484,17 +500,44 @@ export function ImportsClient({
 
       {/* Danh sách phiếu nhập gần đây */}
       <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
+        <CardHeader className="space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <div>
               <CardTitle className="text-base">
-                Phiếu nhập kho gần đây
+                Lịch sử phiếu nhập kho &amp; tồn đầu kỳ
               </CardTitle>
               <CardDescription>
-                Hiển thị tối đa 50 phiếu nhập mới nhất trong hệ thống.
+                Hiển thị tối đa 60 phiếu mới nhất, phân biệt rõ hàng nhập mới và
+                tồn đầu kỳ / kiểm kê.
               </CardDescription>
             </div>
-            <Badge variant="secondary">{receipts.length} phiếu</Badge>
+            <Badge variant="secondary">{filteredReceipts.length} phiếu</Badge>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { key: "ALL", label: "Tất cả phiếu" },
+                { key: "IMPORT", label: "Nhập hàng mới" },
+                { key: "OPENING_AND_AUDIT", label: "Tồn đầu kỳ / Kiểm kê" },
+              ] as const
+            ).map((tab) => {
+              const active = receiptTypeFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setReceiptTypeFilter(tab.key)}
+                  className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         </CardHeader>
         <CardContent className="p-0">
@@ -502,28 +545,44 @@ export function ImportsClient({
             <TableHeader>
               <TableRow>
                 <TableHead>Mã phiếu</TableHead>
+                <TableHead>Loại phiếu</TableHead>
                 <TableHead>Ngày nhập</TableHead>
-                <TableHead>Nhà cung cấp</TableHead>
+                <TableHead>Nhà cung cấp / Nguồn</TableHead>
                 <TableHead className="text-right">Số dòng hàng</TableHead>
                 <TableHead className="text-right">Tổng tiền</TableHead>
                 <TableHead className="text-right">Thao tác</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {receipts.length === 0 ? (
+              {filteredReceipts.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={6}
+                    colSpan={7}
                     className="h-24 text-center text-muted-foreground"
                   >
-                    Chưa có phiếu nhập kho nào.
+                    Chưa có phiếu nào thuộc loại này.
                   </TableCell>
                 </TableRow>
               ) : (
-                receipts.map((r) => (
+                filteredReceipts.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell className="font-mono text-xs font-semibold text-primary">
                       {r.code}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {r.type === "IMPORT" ? (
+                        <Badge variant="success">
+                          {RECEIPT_TYPE_LABELS[r.type]}
+                        </Badge>
+                      ) : r.type === "OPENING_STOCK" ? (
+                        <Badge variant="secondary">
+                          {RECEIPT_TYPE_LABELS[r.type]}
+                        </Badge>
+                      ) : (
+                        <Badge variant="warning">
+                          {RECEIPT_TYPE_LABELS[r.type]}
+                        </Badge>
+                      )}
                     </TableCell>
                     <TableCell className="text-xs whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
