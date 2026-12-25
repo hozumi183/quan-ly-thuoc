@@ -1,4 +1,9 @@
 import { prisma } from "@/lib/prisma";
+import {
+  getDaysBetweenUtc,
+  getTodayDateOnlyUtc,
+  normalizeExpiryDateUtc,
+} from "@/lib/date-vn";
 import type {
   MedicineBatchDTO,
   MedicineWithStockDTO,
@@ -6,21 +11,18 @@ import type {
 } from "@/lib/validations/medicine";
 
 export function getStartOfToday(): Date {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
+  return getTodayDateOnlyUtc();
 }
 
 export function getDaysBetween(from: Date, to: Date): number {
-  const msPerDay = 1000 * 60 * 60 * 24;
-  return Math.ceil((to.getTime() - from.getTime()) / msPerDay);
+  return getDaysBetweenUtc(from, to);
 }
 
 export async function getMedicinesWithStock(params?: {
   q?: string;
   status?: string;
 }): Promise<{ medicines: MedicineWithStockDTO[]; nextSuggestedCode: string }> {
-  const today = getStartOfToday();
+  const todayExpiry = getTodayDateOnlyUtc();
 
   const [rawMedicines, allCodes] = await Promise.all([
     prisma.medicine.findMany({
@@ -57,8 +59,9 @@ export async function getMedicinesWithStock(params?: {
     let nearestDaysUntilExpiry: number | null = null;
 
     const batches: MedicineBatchDTO[] = med.batches.map((b) => {
-      const daysUntilExpiry = getDaysBetween(today, b.expiryDate);
-      const isExpired = b.expiryDate < today;
+      const batchExpiry = normalizeExpiryDateUtc(b.expiryDate);
+      const daysUntilExpiry = getDaysBetweenUtc(todayExpiry, batchExpiry);
+      const isExpired = batchExpiry < todayExpiry;
       const isExpiringSoon = !isExpired && daysUntilExpiry <= 60;
 
       if (b.remainingQty > 0) {

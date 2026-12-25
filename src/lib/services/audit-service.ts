@@ -2,27 +2,22 @@ import { prisma } from "@/lib/prisma";
 import { computeAuditDifference } from "@/lib/audit";
 import { resolveImportDateTime } from "@/lib/services/import-service";
 import {
-  getDaysBetween,
-  getStartOfToday,
-} from "@/lib/services/medicine-service";
+  formatDateKeyVn,
+  getDaysBetweenUtc,
+  getTodayDateOnlyUtc,
+  normalizeExpiryDateUtc,
+} from "@/lib/date-vn";
 import type {
   AuditBatchDTO,
   CreateAuditInput,
   InventoryAuditDTO,
 } from "@/lib/validations/audit";
 
-function formatDateKey(d: Date): string {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}${mm}${dd}`;
-}
-
 export async function getAuditPageData(): Promise<{
   batches: AuditBatchDTO[];
   audits: InventoryAuditDTO[];
 }> {
-  const today = getStartOfToday();
+  const todayExpiry = getTodayDateOnlyUtc();
 
   const [rawBatches, rawAudits] = await Promise.all([
     prisma.medicineBatch.findMany({
@@ -52,19 +47,22 @@ export async function getAuditPageData(): Promise<{
     }),
   ]);
 
-  const batches: AuditBatchDTO[] = rawBatches.map((b) => ({
-    batchId: b.id,
-    medicineId: b.medicineId,
-    medicineCode: b.medicine.code,
-    medicineName: b.medicine.name,
-    unit: b.medicine.unit,
-    batchNumber: b.batchNumber,
-    expiryDate: b.expiryDate.toISOString(),
-    systemQty: b.remainingQty,
-    importPrice: b.importPrice,
-    isExpired: b.expiryDate < today,
-    daysUntilExpiry: getDaysBetween(today, b.expiryDate),
-  }));
+  const batches: AuditBatchDTO[] = rawBatches.map((b) => {
+    const batchExpiry = normalizeExpiryDateUtc(b.expiryDate);
+    return {
+      batchId: b.id,
+      medicineId: b.medicineId,
+      medicineCode: b.medicine.code,
+      medicineName: b.medicine.name,
+      unit: b.medicine.unit,
+      batchNumber: b.batchNumber,
+      expiryDate: b.expiryDate.toISOString(),
+      systemQty: b.remainingQty,
+      importPrice: b.importPrice,
+      isExpired: batchExpiry < todayExpiry,
+      daysUntilExpiry: getDaysBetweenUtc(todayExpiry, batchExpiry),
+    };
+  });
 
   const audits: InventoryAuditDTO[] = rawAudits.map((a) => ({
     id: a.id,
@@ -99,9 +97,9 @@ export async function getAuditPageData(): Promise<{
 export async function createInventoryAudit(
   input: CreateAuditInput
 ): Promise<InventoryAuditDTO> {
-  const today = getStartOfToday();
+  const todayExpiry = getTodayDateOnlyUtc();
   const auditTime = resolveImportDateTime(input.auditDate);
-  const codePrefix = `KK-${formatDateKey(auditTime)}-`;
+  const codePrefix = `KK-${formatDateKeyVn(auditTime)}-`;
 
   return prisma.$transaction(
     async (tx) => {
@@ -248,7 +246,7 @@ export async function createInventoryAudit(
           where: {
             medicineId: adj.medicineId,
             remainingQty: { gt: 0 },
-            expiryDate: { gte: today },
+            expiryDate: { gte: todayExpiry },
           },
           _sum: { remainingQty: true },
         });

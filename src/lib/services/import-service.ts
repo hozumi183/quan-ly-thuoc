@@ -1,6 +1,11 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getStartOfToday } from "@/lib/services/medicine-service";
+import {
+  formatDateKeyVn,
+  getTodayDateOnlyUtc,
+  normalizeExpiryDateUtc,
+  resolveVnDateTime,
+} from "@/lib/date-vn";
 import type {
   CreatableReceiptType,
   CreateImportReceiptInput,
@@ -10,67 +15,8 @@ import type {
   SupplierDTO,
 } from "@/lib/validations/import";
 
-function normalizeDateOnly(dateInput: string): Date {
-  // Hỗ trợ YYYY-MM-DD hoặc ISO string, chuẩn hóa về 00:00:00 local time
-  const parts = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateInput.trim());
-  if (parts) {
-    return new Date(
-      Number(parts[1]),
-      Number(parts[2]) - 1,
-      Number(parts[3]),
-      0,
-      0,
-      0,
-      0
-    );
-  }
-  const d = new Date(dateInput);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
 export function resolveImportDateTime(dateInput?: string): Date {
-  const now = new Date();
-  if (!dateInput || !dateInput.trim()) {
-    return now;
-  }
-
-  const parts = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateInput.trim());
-  if (parts) {
-    const year = Number(parts[1]);
-    const month = Number(parts[2]) - 1;
-    const day = Number(parts[3]);
-
-    // Nếu ngày chọn là hôm nay -> dùng trực tiếp new Date() (đủ giờ:phút:giây thực tế)
-    if (
-      year === now.getFullYear() &&
-      month === now.getMonth() &&
-      day === now.getDate()
-    ) {
-      return now;
-    }
-
-    // Nếu chọn ngày khác -> giữ nguyên ngày đó nhưng ghép thêm giờ:phút:giây hiện tại
-    return new Date(
-      year,
-      month,
-      day,
-      now.getHours(),
-      now.getMinutes(),
-      now.getSeconds(),
-      now.getMilliseconds()
-    );
-  }
-
-  const parsed = new Date(dateInput);
-  return Number.isNaN(parsed.getTime()) ? now : parsed;
-}
-
-function formatDateKey(d: Date): string {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}${mm}${dd}`;
+  return resolveVnDateTime(dateInput);
 }
 
 function getReceiptPrefix(type: CreatableReceiptType): string {
@@ -90,10 +36,10 @@ export async function createImportReceiptTx(
   tx: Prisma.TransactionClient,
   input: CreateImportReceiptInput
 ) {
-  const today = getStartOfToday();
+  const todayExpiry = getTodayDateOnlyUtc();
   const receiptType: CreatableReceiptType = input.type ?? "IMPORT";
   const importDate = resolveImportDateTime(input.importDate);
-  const dateKey = formatDateKey(importDate);
+  const dateKey = formatDateKeyVn(importDate);
   const codePrefix = `${getReceiptPrefix(receiptType)}-${dateKey}-`;
 
   // 1. Xử lý Nhà cung cấp (chỉ tạo Supplier cho phiếu IMPORT; phiếu tồn đầu kỳ dùng nhãn nội bộ)
@@ -176,7 +122,7 @@ export async function createImportReceiptTx(
 
   // 5. Cộng dồn tồn kho vào MedicineBatch, tạo ImportItem và ghi StockTransaction
   for (const item of input.items) {
-    const expiryDate = normalizeDateOnly(item.expiryDate);
+    const expiryDate = normalizeExpiryDateUtc(item.expiryDate);
     const subtotal = item.quantity * item.unitPrice;
 
     const batch = await tx.medicineBatch.upsert({
@@ -220,7 +166,7 @@ export async function createImportReceiptTx(
       where: {
         medicineId: item.medicineId,
         remainingQty: { gt: 0 },
-        expiryDate: { gte: today },
+        expiryDate: { gte: todayExpiry },
       },
       _sum: { remainingQty: true },
     });

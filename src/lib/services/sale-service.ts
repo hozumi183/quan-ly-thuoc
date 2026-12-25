@@ -1,25 +1,23 @@
 import { prisma } from "@/lib/prisma";
 import { allocateFefoBatches } from "@/lib/fefo";
-import { getDaysBetween, getStartOfToday } from "@/lib/services/medicine-service";
+import {
+  formatDateKeyVn,
+  getDaysBetweenUtc,
+  getTodayDateOnlyUtc,
+  normalizeExpiryDateUtc,
+} from "@/lib/date-vn";
 import type {
   CreateSaleInvoiceInput,
   PosMedicineDTO,
   SaleInvoiceDTO,
 } from "@/lib/validations/sale";
 
-function formatDateKey(d: Date): string {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}${mm}${dd}`;
-}
-
 export async function createSaleInvoice(
   input: CreateSaleInvoiceInput
 ): Promise<SaleInvoiceDTO> {
   const now = new Date();
-  const today = getStartOfToday();
-  const codePrefix = `HD-${formatDateKey(now)}-`;
+  const todayExpiry = getTodayDateOnlyUtc(now);
+  const codePrefix = `HD-${formatDateKeyVn(now)}-`;
 
   // Gộp các dòng trùng medicineId để kiểm tra tồn kho chính xác tuyệt đối
   const qtyByMedicine = new Map<string, number>();
@@ -71,7 +69,7 @@ export async function createSaleInvoice(
           batches: {
             where: {
               remainingQty: { gt: 0 },
-              expiryDate: { gte: today },
+              expiryDate: { gte: todayExpiry },
             },
             orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
           },
@@ -87,7 +85,7 @@ export async function createSaleInvoice(
       const { allocations, totalAvailable } = allocateFefoBatches(
         medicine.batches,
         requestedQty,
-        today,
+        todayExpiry,
         medicine.name,
         medicine.unit
       );
@@ -203,7 +201,7 @@ export async function getPosPageData(): Promise<{
   medicines: PosMedicineDTO[];
   recentInvoices: SaleInvoiceDTO[];
 }> {
-  const today = getStartOfToday();
+  const todayExpiry = getTodayDateOnlyUtc();
 
   const [rawMedicines, rawInvoices] = await Promise.all([
     prisma.medicine.findMany({
@@ -236,7 +234,8 @@ export async function getPosPageData(): Promise<{
     const validBatches: PosMedicineDTO["validBatches"] = [];
 
     for (const b of med.batches) {
-      if (b.expiryDate < today) {
+      const batchExpiry = normalizeExpiryDateUtc(b.expiryDate);
+      if (batchExpiry < todayExpiry) {
         expiredStock += b.remainingQty;
       } else {
         validStock += b.remainingQty;
@@ -245,7 +244,7 @@ export async function getPosPageData(): Promise<{
           batchNumber: b.batchNumber,
           expiryDate: b.expiryDate.toISOString(),
           remainingQty: b.remainingQty,
-          daysUntilExpiry: getDaysBetween(today, b.expiryDate),
+          daysUntilExpiry: getDaysBetweenUtc(todayExpiry, batchExpiry),
         });
       }
     }

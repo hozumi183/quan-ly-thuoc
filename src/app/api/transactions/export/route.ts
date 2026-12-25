@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import {
-  getFilteredTransactions,
+  getTransactionsForExport,
   TRANSACTION_TYPE_LABELS,
   type StockTransactionDTO,
 } from "@/lib/services/transaction-service";
@@ -12,8 +12,8 @@ import {
   formatIsoDateTime,
   formatVnDate,
   formatVnDateTime,
-  pad2,
 } from "@/lib/excel-format";
+import { formatDateKeyVn } from "@/lib/date-vn";
 
 function escapeCsvCell(value: string | number | null | undefined): string {
   const str = String(value ?? "");
@@ -24,8 +24,7 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 }
 
 function getFileDateStamp(): string {
-  const now = new Date();
-  return `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}`;
+  return formatDateKeyVn(new Date());
 }
 
 function buildRowsForType(
@@ -288,11 +287,12 @@ export async function GET(request: NextRequest) {
     const stamp = getFileDateStamp();
 
     // 1. Xuất Excel (.xlsx) gồm 2 sheet riêng: Sheet 1 "Xuat ban", Sheet 2 "Nhap kho"
+    // Truy vấn độc lập từng scope không giới hạn 500 dòng để không cắt dữ liệu hoặc trắng sheet
     if (format === "xlsx" || format === "excel") {
-      const { transactions } = await getFilteredTransactions({ q, from, to });
-
-      const exportRows = transactions.filter((t) => t.type === "EXPORT");
-      const importRows = transactions.filter((t) => t.type !== "EXPORT");
+      const [exportRows, importRows] = await Promise.all([
+        getTransactionsForExport({ q, from, to, type: "EXPORT" }),
+        getTransactionsForExport({ q, from, to, type: "ALL_INBOUND" }),
+      ]);
 
       const workbook = XLSX.utils.book_new();
       const exportSheet = buildExcelSheet(exportRows, "EXPORT");
@@ -323,7 +323,7 @@ export async function GET(request: NextRequest) {
       ? `lich-su-nhap-kho-${stamp}.csv`
       : `lich-su-xuat-ban-${stamp}.csv`;
 
-    const { transactions } = await getFilteredTransactions({
+    const transactions = await getTransactionsForExport({
       q,
       from,
       to,

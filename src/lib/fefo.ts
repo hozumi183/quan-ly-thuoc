@@ -1,3 +1,5 @@
+import { normalizeExpiryDateUtc } from "@/lib/date-vn";
+
 export interface FefoBatchCandidate {
   id: string;
   batchNumber: string;
@@ -57,13 +59,15 @@ export function allocateFefoBatches(
     throw new Error("Số lượng bán phải là số nguyên lớn hơn 0.");
   }
 
+  const todayUtc = normalizeExpiryDateUtc(startOfToday);
+
   const validBatches = batches
     .map((b) => ({
       ...b,
-      expiryDateObj: toDate(b.expiryDate),
+      expiryDateObj: normalizeExpiryDateUtc(b.expiryDate),
       createdAtObj: b.createdAt ? toDate(b.createdAt) : new Date(0),
     }))
-    .filter((b) => b.remainingQty > 0 && b.expiryDateObj >= startOfToday)
+    .filter((b) => b.remainingQty > 0 && b.expiryDateObj >= todayUtc)
     .sort((a, b) => {
       const diff = a.expiryDateObj.getTime() - b.expiryDateObj.getTime();
       if (diff !== 0) return diff;

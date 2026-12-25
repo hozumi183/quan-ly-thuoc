@@ -15,6 +15,7 @@ import {
   Cross,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { formatFullDateVn } from "@/lib/date-vn";
 import { Button } from "@/components/ui/button";
 
 const NAV_ITEMS = [
@@ -59,19 +60,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       item.href === "/" ? pathname === "/" : pathname.startsWith(item.href)
     ) ?? NAV_ITEMS[0];
 
-  const todayFormatted = new Intl.DateTimeFormat("vi-VN", {
-    weekday: "long",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(new Date());
+  const todayFormatted = formatFullDateVn();
 
   return (
-    <div className="min-h-screen flex bg-background text-foreground">
+    <div className="min-h-screen flex bg-background text-foreground print:block print:min-h-0 print:bg-white">
       {/* Mobile backdrop */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden print:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}
@@ -79,7 +75,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Sidebar */}
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 w-64 bg-card border-r border-border flex flex-col transition-transform duration-200 lg:static lg:translate-x-0",
+          "fixed inset-y-0 left-0 z-50 w-64 bg-card border-r border-border flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 print:hidden",
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         )}
       >
@@ -143,9 +139,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 print:block">
         {/* Top Header */}
-        <header className="sticky top-0 z-30 h-16 bg-card/90 backdrop-blur border-b border-border px-4 lg:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 bg-card/90 backdrop-blur border-b border-border px-4 lg:px-6 flex items-center justify-between gap-4 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
             <Button
               variant="ghost"
@@ -164,7 +160,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span className="hidden md:inline-block text-xs text-muted-foreground mr-2 capitalize">
+            <span
+              suppressHydrationWarning
+              className="hidden md:inline-block text-xs text-muted-foreground mr-2 capitalize"
+            >
               {todayFormatted}
             </span>
             <Link href="/imports">
@@ -183,7 +182,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page Body */}
-        <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">
           {children}
         </main>
       </div>

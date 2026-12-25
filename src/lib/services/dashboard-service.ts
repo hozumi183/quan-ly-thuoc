@@ -1,5 +1,16 @@
 import { prisma } from "@/lib/prisma";
-import { getDaysBetween, getStartOfToday } from "@/lib/services/medicine-service";
+import {
+  addDaysUtc,
+  formatDateKeyVn,
+  getDaysBetweenUtc,
+  getStartOfDayOffsetVn,
+  getStartOfMonthVn,
+  getStartOfTodayVn,
+  getTodayDateOnlyUtc,
+  getVnDateParts,
+  normalizeExpiryDateUtc,
+  pad2,
+} from "@/lib/date-vn";
 
 export interface LowStockMedicineDTO {
   id: string;
@@ -61,22 +72,14 @@ export interface DashboardDataDTO {
   recentActivities: RecentActivityDTO[];
 }
 
-function toDateKey(d: Date): string {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
 export async function getDashboardData(): Promise<DashboardDataDTO> {
-  const today = getStartOfToday();
+  const now = new Date();
+  const todayExpiry = getTodayDateOnlyUtc(now);
+  const in60DaysExpiry = addDaysUtc(todayExpiry, 60);
 
-  const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-  const in60Days = new Date(today);
-  in60Days.setDate(in60Days.getDate() + 60);
-
-  const sevenDaysAgo = new Date(today);
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+  const startOfTodayVn = getStartOfTodayVn(now);
+  const startOfMonthVn = getStartOfMonthVn(now);
+  const sevenDaysAgoVn = getStartOfDayOffsetVn(-6, now);
 
   const [
     medicines,
@@ -93,7 +96,7 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
         batches: {
           where: {
             remainingQty: { gt: 0 },
-            expiryDate: { gte: today },
+            expiryDate: { gte: todayExpiry },
           },
           select: { remainingQty: true },
         },
@@ -101,19 +104,19 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
       orderBy: { name: "asc" },
     }),
     prisma.saleInvoice.aggregate({
-      where: { saleDate: { gte: today } },
+      where: { saleDate: { gte: startOfTodayVn } },
       _sum: { totalAmount: true },
       _count: { id: true },
     }),
     prisma.saleInvoice.aggregate({
-      where: { saleDate: { gte: startOfMonth } },
+      where: { saleDate: { gte: startOfMonthVn } },
       _sum: { totalAmount: true },
       _count: { id: true },
     }),
     prisma.medicineBatch.findMany({
       where: {
         remainingQty: { gt: 0 },
-        expiryDate: { lte: in60Days },
+        expiryDate: { lte: in60DaysExpiry },
         medicine: { isActive: true },
       },
       include: {
@@ -124,11 +127,11 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
       orderBy: [{ expiryDate: "asc" }],
     }),
     prisma.saleInvoice.findMany({
-      where: { saleDate: { gte: sevenDaysAgo } },
+      where: { saleDate: { gte: sevenDaysAgoVn } },
       select: { saleDate: true, totalAmount: true },
     }),
     prisma.importReceipt.findMany({
-      where: { importDate: { gte: sevenDaysAgo }, type: "IMPORT" },
+      where: { importDate: { gte: sevenDaysAgoVn }, type: "IMPORT" },
       select: { importDate: true, totalAmount: true },
     }),
     prisma.stockTransaction.findMany({
@@ -167,9 +170,10 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
 
   const expiringBatches: ExpiringBatchDTO[] = expiringOrExpiredBatches.map(
     (b) => {
-      const daysUntilExpiry = getDaysBetween(today, b.expiryDate);
+      const batchExpiry = normalizeExpiryDateUtc(b.expiryDate);
+      const daysUntilExpiry = getDaysBetweenUtc(todayExpiry, batchExpiry);
       let status: ExpiringBatchDTO["status"] = "warning_60";
-      if (b.expiryDate < today) {
+      if (batchExpiry < todayExpiry) {
         status = "expired";
         expiredBatchesCount++;
       } else if (daysUntilExpiry <= 30) {
@@ -196,15 +200,13 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
     }
   );
 
-  // Xây dựng chuỗi 7 ngày gần nhất cho biểu đồ
+  // Xây dựng chuỗi 7 ngày gần nhất theo lịch Việt Nam (UTC+7)
   const trendMap = new Map<string, DailyTrendPoint>();
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const key = toDateKey(d);
-    const label = `${String(d.getDate()).padStart(2, "0")}/${String(
-      d.getMonth() + 1
-    ).padStart(2, "0")}`;
+    const dayUtc = addDaysUtc(todayExpiry, -i);
+    const parts = getVnDateParts(dayUtc);
+    const key = formatDateKeyVn(dayUtc, "-");
+    const label = `${pad2(parts.day)}/${pad2(parts.month)}`;
     trendMap.set(key, {
       dateKey: key,
       label,
@@ -214,13 +216,13 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
   }
 
   for (const inv of recentInvoices7d) {
-    const key = toDateKey(inv.saleDate);
+    const key = formatDateKeyVn(inv.saleDate, "-");
     const entry = trendMap.get(key);
     if (entry) entry.revenue += inv.totalAmount;
   }
 
   for (const imp of recentImports7d) {
-    const key = toDateKey(imp.importDate);
+    const key = formatDateKeyVn(imp.importDate, "-");
     const entry = trendMap.get(key);
     if (entry) entry.importAmount += imp.totalAmount;
   }

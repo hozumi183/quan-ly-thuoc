@@ -196,7 +196,7 @@ export function MedicineFormDialog({
                 id="med-import-price"
                 type="number"
                 min={0}
-                step={500}
+                step={1}
                 value={importPrice}
                 onChange={(e) => setImportPrice(e.target.value)}
                 required
@@ -209,7 +209,7 @@ export function MedicineFormDialog({
                 id="med-sell-price"
                 type="number"
                 min={0}
-                step={500}
+                step={1}
                 value={sellPrice}
                 onChange={(e) => setSellPrice(e.target.value)}
                 required

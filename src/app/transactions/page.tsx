@@ -4,12 +4,13 @@ import { TransactionsClient } from "@/components/transactions/transactions-clien
 export const dynamic = "force-dynamic";
 
 export default async function TransactionsPage() {
-  const { transactions, summary } = await getFilteredTransactions();
+  const { transactions, summary, pagination } = await getFilteredTransactions();
 
   return (
     <TransactionsClient
       initialTransactions={transactions}
       initialSummary={summary}
+      initialPagination={pagination}
     />
   );
 }

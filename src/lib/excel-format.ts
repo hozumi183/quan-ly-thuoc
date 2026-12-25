@@ -1,31 +1,32 @@
 import * as XLSX from "xlsx";
+import {
+  formatDateTimeVn,
+  formatDateVn,
+  formatIsoDateTimeVn,
+  formatIsoDateVn,
+  pad2,
+} from "@/lib/date-vn";
 
-export function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
+export { pad2 };
 
-/** Định dạng cố định DD/MM/YYYY HH:mm cho Excel (ép kiểu chuỗi t: 's') */
+/** Định dạng cố định DD/MM/YYYY HH:mm theo giờ VN cho Excel (ép kiểu chuỗi t: 's') */
 export function formatVnDateTime(dateInput: Date | string): string {
-  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
-  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return formatDateTimeVn(dateInput);
 }
 
-/** Định dạng cố định DD/MM/YYYY cho Excel (ép kiểu chuỗi t: 's') */
+/** Định dạng cố định DD/MM/YYYY theo giờ VN cho Excel (ép kiểu chuỗi t: 's') */
 export function formatVnDate(dateInput: Date | string): string {
-  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
-  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+  return formatDateVn(dateInput);
 }
 
-/** Định dạng chuẩn quốc tế YYYY-MM-DD HH:mm cho CSV để Excel không đảo ngày/tháng */
+/** Định dạng chuẩn quốc tế YYYY-MM-DD HH:mm theo giờ VN cho CSV để Excel không đảo ngày/tháng */
 export function formatIsoDateTime(dateInput: Date | string): string {
-  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return formatIsoDateTimeVn(dateInput);
 }
 
-/** Định dạng chuẩn quốc tế YYYY-MM-DD cho CSV để Excel không đảo ngày/tháng */
+/** Định dạng chuẩn quốc tế YYYY-MM-DD theo giờ VN cho CSV để Excel không đảo ngày/tháng */
 export function formatIsoDate(dateInput: Date | string): string {
-  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  return formatIsoDateVn(dateInput);
 }
 
 /** Ép kiểu chuỗi (t: 's', z: '@') cho cột ngày và định dạng số #,##0 cho cột số, bỏ qua dòng tiêu đề (r = 0) */

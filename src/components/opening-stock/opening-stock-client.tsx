@@ -27,6 +27,7 @@ import type {
   OpeningStockReportDTO,
 } from "@/lib/services/opening-stock-service";
 import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
+import { getTodayInputValueVn } from "@/lib/date-vn";
 import {
   Card,
   CardContent,
@@ -72,14 +73,6 @@ interface DraftOpeningRow {
   unitPrice: string;
 }
 
-function getTodayInputValue(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const dd = String(now.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
 function createEmptyRow(): DraftOpeningRow {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -103,7 +96,7 @@ export function OpeningStockClient({
     useState<MedicineOptionDTO[]>(initialMedicines);
   const [report, setReport] = useState<OpeningStockReportDTO>(initialReport);
 
-  const [importDate, setImportDate] = useState(getTodayInputValue);
+  const [importDate, setImportDate] = useState(getTodayInputValueVn);
   const [note, setNote] = useState("Kiểm kê tồn cuối năm 2026");
   const [rows, setRows] = useState<DraftOpeningRow[]>([createEmptyRow()]);
 
@@ -804,7 +797,7 @@ export function OpeningStockClient({
                             <Input
                               type="number"
                               min={0}
-                              step={500}
+                              step={1}
                               value={row.unitPrice}
                               onChange={(e) =>
                                 updateRow(row.key, {

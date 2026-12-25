@@ -61,3 +61,37 @@
     @apply bg-background text-foreground font-sans;
   }
 }
+
+@media print {
+  @page {
+    margin: 6mm;
+  }
+
+  html,
+  body {
+    overflow: visible !important;
+    height: auto !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-receipt {
+    width: 100%;
+    max-width: 148mm;
+    margin: 0 auto;
+    color: #000000;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .print-receipt table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .print-receipt tr {
+    break-inside: avoid;
+  }
+}

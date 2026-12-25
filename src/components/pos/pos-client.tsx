@@ -14,6 +14,7 @@ import {
   Receipt,
 } from "lucide-react";
 import { allocateFefoBatches } from "@/lib/fefo";
+import { getTodayDateOnlyUtc } from "@/lib/date-vn";
 import type {
   PosMedicineDTO,
   SaleInvoiceDTO,
@@ -65,6 +66,7 @@ export function PosClient({
 
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [customerName, setCustomerName] = useState("");
   const [note, setNote] = useState("");
 
@@ -94,8 +96,7 @@ export function PosClient({
   }, [medicines, search]);
 
   const cartDetails = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = getTodayDateOnlyUtc();
 
     return cart
       .map((item) => {
@@ -141,6 +142,15 @@ export function PosClient({
 
   const hasStockError = cartDetails.some((line) => Boolean(line.stockError));
 
+  function clearQtyDraft(medicineId: string) {
+    setQtyDrafts((prev) => {
+      if (!(medicineId in prev)) return prev;
+      const next = { ...prev };
+      delete next[medicineId];
+      return next;
+    });
+  }
+
   function addToCart(med: PosMedicineDTO) {
     setNotice(null);
     if (med.validStock <= 0) {
@@ -151,6 +161,7 @@ export function PosClient({
       return;
     }
 
+    clearQtyDraft(med.id);
     setCart((prev) => {
       const existing = prev.find((c) => c.medicineId === med.id);
       if (existing) {
@@ -173,6 +184,8 @@ export function PosClient({
     setNotice(null);
     const med = medicineMap.get(medicineId);
     if (!med) return;
+
+    clearQtyDraft(medicineId);
 
     if (nextQty <= 0) {
       setCart((prev) => prev.filter((c) => c.medicineId !== medicineId));
@@ -199,7 +212,69 @@ export function PosClient({
     );
   }
 
+  function handleQtyInputChange(medicineId: string, rawValue: string) {
+    setNotice(null);
+    const med = medicineMap.get(medicineId);
+    if (!med) return;
+
+    const trimmed = rawValue.trim();
+    if (trimmed === "") {
+      // Cho phép giữ chuỗi rỗng khi nhân viên bấm Backspace để gõ số mới (không xóa thuốc khỏi giỏ)
+      setQtyDrafts((prev) => ({ ...prev, [medicineId]: "" }));
+      return;
+    }
+
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isNaN(parsed) || parsed < 1) {
+      setQtyDrafts((prev) => ({ ...prev, [medicineId]: rawValue }));
+      return;
+    }
+
+    if (parsed > med.validStock) {
+      setNotice({
+        type: "error",
+        text: `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`,
+      });
+      setQtyDrafts((prev) => ({ ...prev, [medicineId]: String(med.validStock) }));
+      setCart((prev) =>
+        prev.map((c) =>
+          c.medicineId === medicineId ? { ...c, quantity: med.validStock } : c
+        )
+      );
+      return;
+    }
+
+    setQtyDrafts((prev) => ({ ...prev, [medicineId]: rawValue }));
+    setCart((prev) =>
+      prev.map((c) =>
+        c.medicineId === medicineId ? { ...c, quantity: parsed } : c
+      )
+    );
+  }
+
+  function handleQtyInputBlur(medicineId: string) {
+    const draft = qtyDrafts[medicineId];
+    clearQtyDraft(medicineId);
+    if (draft === undefined) return;
+
+    const med = medicineMap.get(medicineId);
+    if (!med) return;
+
+    const parsed = Number.parseInt(draft.trim(), 10);
+    const normalized =
+      Number.isNaN(parsed) || parsed < 1
+        ? 1
+        : Math.min(parsed, med.validStock);
+
+    setCart((prev) =>
+      prev.map((c) =>
+        c.medicineId === medicineId ? { ...c, quantity: normalized } : c
+      )
+    );
+  }
+
   function removeFromCart(medicineId: string) {
+    clearQtyDraft(medicineId);
     setCart((prev) => prev.filter((c) => c.medicineId !== medicineId));
   }
 
@@ -231,6 +306,25 @@ export function PosClient({
       return;
     }
 
+    const normalizedCart = cart.map((item) => {
+      const draft = qtyDrafts[item.medicineId];
+      if (draft === undefined) return item;
+      const med = medicineMap.get(item.medicineId);
+      const parsed = Number.parseInt(draft.trim(), 10);
+      const safeQty =
+        Number.isNaN(parsed) || parsed < 1
+          ? 1
+          : med
+            ? Math.min(parsed, med.validStock)
+            : parsed;
+      return { ...item, quantity: safeQty };
+    });
+
+    if (Object.keys(qtyDrafts).length > 0) {
+      setCart(normalizedCart);
+      setQtyDrafts({});
+    }
+
     setSubmitting(true);
     try {
       const res = await fetch("/api/sales", {
@@ -239,7 +333,7 @@ export function PosClient({
         body: JSON.stringify({
           customerName: customerName.trim() || "Khách lẻ",
           note: note.trim() || null,
-          items: cart,
+          items: normalizedCart,
         }),
       });
 
@@ -254,6 +348,7 @@ export function PosClient({
       }
 
       setCart([]);
+      setQtyDrafts({});
       setCustomerName("");
       setNote("");
       await refreshPosData();
@@ -274,6 +369,7 @@ export function PosClient({
 
   return (
     <div className="space-y-6">
+      <div className="space-y-6 print:hidden">
       {notice && (
         <div
           className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm ${
@@ -408,7 +504,10 @@ export function PosClient({
               {cart.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setCart([])}
+                  onClick={() => {
+                    setCart([]);
+                    setQtyDrafts({});
+                  }}
                   className="text-xs text-muted-foreground hover:text-destructive cursor-pointer"
                 >
                   Xóa giỏ
@@ -494,13 +593,19 @@ export function PosClient({
                             type="number"
                             min={1}
                             max={line.medicine.validStock}
-                            value={line.quantity}
+                            step={1}
+                            value={
+                              qtyDrafts[line.medicine.id] ??
+                              String(line.quantity)
+                            }
                             onChange={(e) =>
-                              updateCartQty(
+                              handleQtyInputChange(
                                 line.medicine.id,
-                                Number.parseInt(e.target.value, 10) || 0
+                                e.target.value
                               )
                             }
+                            onBlur={() => handleQtyInputBlur(line.medicine.id)}
+                            onWheel={(e) => e.currentTarget.blur()}
                             className="h-7 w-16 text-center px-1 text-xs"
                           />
                           <Button
@@ -641,6 +746,92 @@ export function PosClient({
           </Table>
         </CardContent>
       </Card>
+      </div>
+
+      {/* Khu vực in hóa đơn chuyên biệt (khổ K80 / A5), chỉ hiển thị khi in */}
+      {viewingInvoice && (
+        <section className="hidden print:block print-receipt">
+          <div className="text-center pb-2 mb-2 border-b border-dashed border-black">
+            <h1 className="text-sm font-bold uppercase tracking-wide">
+              Nhà thuốc PharmaStock
+            </h1>
+            <p className="text-xs font-semibold uppercase mt-0.5">
+              Hóa đơn bán lẻ
+            </p>
+          </div>
+
+          <div className="space-y-0.5 pb-2 mb-2 border-b border-dashed border-black text-[11px]">
+            <div className="flex justify-between gap-2">
+              <span>Mã hóa đơn:</span>
+              <span className="font-mono font-semibold">
+                {viewingInvoice.code}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span>Thời gian:</span>
+              <span>{formatDateTime(viewingInvoice.saleDate)}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span>Khách hàng:</span>
+              <span className="font-medium">{viewingInvoice.customerName}</span>
+            </div>
+            {viewingInvoice.note && (
+              <div className="flex justify-between gap-2">
+                <span>Ghi chú:</span>
+                <span className="text-right">{viewingInvoice.note}</span>
+              </div>
+            )}
+          </div>
+
+          <table className="w-full text-[11px] mb-2">
+            <thead>
+              <tr className="border-b border-black">
+                <th className="py-1 text-left font-semibold">Thuốc / Lô</th>
+                <th className="py-1 text-right font-semibold whitespace-nowrap">
+                  SL
+                </th>
+                <th className="py-1 text-right font-semibold whitespace-nowrap">
+                  Đ.Giá
+                </th>
+                <th className="py-1 text-right font-semibold whitespace-nowrap">
+                  T.Tiền
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {viewingInvoice.items.map((item) => (
+                <tr key={item.id} className="border-b border-dashed border-black/40">
+                  <td className="py-1 pr-2 align-top">
+                    <div className="font-medium">{item.medicineName}</div>
+                    <div className="text-[10px]">
+                      Lô: {item.batchNumber} • HSD: {formatDate(item.expiryDate)}
+                    </div>
+                  </td>
+                  <td className="py-1 px-1 text-right align-top whitespace-nowrap">
+                    {item.quantity} {item.medicineUnit}
+                  </td>
+                  <td className="py-1 px-1 text-right align-top whitespace-nowrap">
+                    {item.unitPrice.toLocaleString("vi-VN")}
+                  </td>
+                  <td className="py-1 pl-1 text-right align-top font-medium whitespace-nowrap">
+                    {item.subtotal.toLocaleString("vi-VN")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="flex justify-between items-center pt-2 border-t border-black text-xs font-bold">
+            <span>TỔNG THANH TOÁN:</span>
+            <span>{formatVND(viewingInvoice.totalAmount)}</span>
+          </div>
+
+          <div className="text-center mt-4 pt-2 border-t border-dashed border-black text-[10px]">
+            <p>Cảm ơn quý khách đã mua hàng!</p>
+            <p>Vui lòng kiểm tra thuốc và hạn sử dụng trước khi rời quầy.</p>
+          </div>
+        </section>
+      )}
 
       {/* Dialog Chi tiết hóa đơn & In nhanh */}
       <Dialog

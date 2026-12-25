@@ -1,8 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import {
-  getDaysBetween,
-  getStartOfToday,
-} from "@/lib/services/medicine-service";
+  getDaysBetweenUtc,
+  getTodayDateOnlyUtc,
+  normalizeExpiryDateUtc,
+} from "@/lib/date-vn";
 
 export type OpeningStockExpiryFilter = "all" | "expiring" | "expired";
 
@@ -64,7 +65,7 @@ export async function getOpeningStockReport(filters?: {
   q?: string;
   expiry?: OpeningStockExpiryFilter;
 }): Promise<OpeningStockReportDTO> {
-  const today = getStartOfToday();
+  const todayExpiry = getTodayDateOnlyUtc();
 
   const items = await prisma.importItem.findMany({
     where: {
@@ -87,8 +88,9 @@ export async function getOpeningStockReport(filters?: {
   });
 
   const allRows: OpeningStockRowDTO[] = items.map((item) => {
-    const daysUntilExpiry = getDaysBetween(today, item.expiryDate);
-    const isExpired = item.expiryDate < today;
+    const batchExpiry = normalizeExpiryDateUtc(item.expiryDate);
+    const daysUntilExpiry = getDaysBetweenUtc(todayExpiry, batchExpiry);
+    const isExpired = batchExpiry < todayExpiry;
 
     return {
       id: item.id,

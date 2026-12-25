@@ -8,9 +8,12 @@ import {
   RotateCcw,
   ArrowDownLeft,
   ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import type {
   StockTransactionDTO,
+  TransactionPaginationDTO,
   TransactionSummaryDTO,
 } from "@/lib/services/transaction-service";
 import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
@@ -31,6 +34,7 @@ import {
 interface TransactionsClientProps {
   initialTransactions: StockTransactionDTO[];
   initialSummary: TransactionSummaryDTO;
+  initialPagination: TransactionPaginationDTO;
 }
 
 type TypeFilter =
@@ -43,10 +47,13 @@ type TypeFilter =
 export function TransactionsClient({
   initialTransactions,
   initialSummary,
+  initialPagination,
 }: TransactionsClientProps) {
   const [transactions, setTransactions] =
     useState<StockTransactionDTO[]>(initialTransactions);
   const [summary, setSummary] = useState<TransactionSummaryDTO>(initialSummary);
+  const [pagination, setPagination] =
+    useState<TransactionPaginationDTO>(initialPagination);
 
   const [q, setQ] = useState("");
   const [type, setType] = useState<TypeFilter>("ALL");
@@ -67,17 +74,21 @@ export function TransactionsClient({
     type?: TypeFilter;
     from?: string;
     to?: string;
+    page?: number;
   }) {
     const fQ = next?.q ?? q;
     const fType = next?.type ?? type;
     const fFrom = next?.from ?? from;
     const fTo = next?.to ?? to;
+    const fPage = next?.page ?? 1;
 
     const params = new URLSearchParams();
     if (fQ.trim()) params.set("q", fQ.trim());
     if (fType !== "ALL") params.set("type", fType);
     if (fFrom) params.set("from", fFrom);
     if (fTo) params.set("to", fTo);
+    params.set("page", String(fPage));
+    params.set("pageSize", String(pagination.pageSize));
 
     setLoading(true);
     try {
@@ -88,6 +99,9 @@ export function TransactionsClient({
       const data = await res.json();
       setTransactions(data.transactions);
       setSummary(data.summary);
+      if (data.pagination) {
+        setPagination(data.pagination);
+      }
     } finally {
       setLoading(false);
     }
@@ -98,7 +112,7 @@ export function TransactionsClient({
     setType("ALL");
     setFrom("");
     setTo("");
-    void applyFilters({ q: "", type: "ALL", from: "", to: "" });
+    void applyFilters({ q: "", type: "ALL", from: "", to: "", page: 1 });
   }
 
   function handleExportCsv(scope: "import" | "export") {
@@ -384,6 +398,53 @@ export function TransactionsClient({
               )}
             </TableBody>
           </Table>
+
+          {pagination.totalCount > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+              <span>
+                Hiển thị{" "}
+                <strong>
+                  {(pagination.page - 1) * pagination.pageSize + 1}–
+                  {Math.min(
+                    pagination.page * pagination.pageSize,
+                    pagination.totalCount
+                  )}
+                </strong>{" "}
+                / <strong>{pagination.totalCount.toLocaleString("vi-VN")}</strong>{" "}
+                giao dịch (Trang {pagination.page}/{pagination.totalPages})
+              </span>
+              {pagination.totalPages > 1 && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loading || pagination.page <= 1}
+                    onClick={() =>
+                      void applyFilters({ page: pagination.page - 1 })
+                    }
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Trang trước
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      loading || pagination.page >= pagination.totalPages
+                    }
+                    onClick={() =>
+                      void applyFilters({ page: pagination.page + 1 })
+                    }
+                  >
+                    Trang sau
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

@@ -1,4 +1,6 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { parseDateBoundaryVn } from "@/lib/date-vn";
 
 export type StockTransactionType =
   | "IMPORT"
@@ -18,6 +20,8 @@ export interface TransactionFilterParams {
   type?: string;
   from?: string;
   to?: string;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface StockTransactionDTO {
@@ -50,20 +54,38 @@ export interface TransactionSummaryDTO {
   totalExportAmount: number; // Chỉ tính EXPORT (Xuất bán)
 }
 
-function parseDateBoundary(
-  dateStr: string | undefined,
-  endOfDay: boolean
-): Date | undefined {
-  if (!dateStr) return undefined;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
-  if (!match) return undefined;
-  const year = Number(match[1]);
-  const month = Number(match[2]) - 1;
-  const day = Number(match[3]);
-  return endOfDay
-    ? new Date(year, month, day, 23, 59, 59, 999)
-    : new Date(year, month, day, 0, 0, 0, 0);
+export interface TransactionPaginationDTO {
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
 }
+
+const DEFAULT_PAGE_SIZE = 100;
+const MAX_PAGE_SIZE = 500;
+const EXPORT_CHUNK_SIZE = 2000;
+const MAX_EXPORT_ROWS = 50000;
+
+const TRANSACTION_INCLUDE = {
+  medicine: {
+    select: {
+      code: true,
+      name: true,
+      activeIngredient: true,
+      unit: true,
+    },
+  },
+  batch: {
+    select: {
+      batchNumber: true,
+      expiryDate: true,
+    },
+  },
+} satisfies Prisma.StockTransactionInclude;
+
+type RawTransactionRow = Prisma.StockTransactionGetPayload<{
+  include: typeof TRANSACTION_INCLUDE;
+}>;
 
 function normalizeTxType(raw: string): StockTransactionType {
   if (raw === "OPENING_STOCK" || raw === "AUDIT" || raw === "EXPORT") {
@@ -72,16 +94,13 @@ function normalizeTxType(raw: string): StockTransactionType {
   return "IMPORT";
 }
 
-export async function getFilteredTransactions(
+function buildTransactionWhere(
   filters?: TransactionFilterParams
-): Promise<{
-  transactions: StockTransactionDTO[];
-  summary: TransactionSummaryDTO;
-}> {
-  const fromDate = parseDateBoundary(filters?.from, false);
-  const toDate = parseDateBoundary(filters?.to, true);
+): Prisma.StockTransactionWhereInput {
+  const fromDate = parseDateBoundaryVn(filters?.from, false);
+  const toDate = parseDateBoundaryVn(filters?.to, true);
 
-  let typeWhere: string | { in: string[] } | undefined;
+  let typeWhere: Prisma.StringFilter | string | undefined;
   if (
     filters?.type === "IMPORT" ||
     filters?.type === "OPENING_STOCK" ||
@@ -95,50 +114,89 @@ export async function getFilteredTransactions(
     typeWhere = { in: ["OPENING_STOCK", "AUDIT"] };
   }
 
-  const createdAtFilter: { gte?: Date; lte?: Date } = {};
+  const createdAtFilter: Prisma.DateTimeFilter = {};
   if (fromDate) createdAtFilter.gte = fromDate;
   if (toDate) createdAtFilter.lte = toDate;
 
-  const rows = await prisma.stockTransaction.findMany({
-    where: {
-      ...(typeWhere ? { type: typeWhere } : {}),
-      ...(Object.keys(createdAtFilter).length > 0
-        ? { createdAt: createdAtFilter }
-        : {}),
-    },
-    include: {
-      medicine: {
-        select: {
-          code: true,
-          name: true,
-          activeIngredient: true,
-          unit: true,
-        },
-      },
-      batch: {
-        select: {
-          batchNumber: true,
-          expiryDate: true,
-        },
-      },
-    },
-    orderBy: [{ createdAt: "desc" }],
-    take: 500,
-  });
+  const q = filters?.q?.trim() ?? "";
 
-  const q = filters?.q?.trim().toLowerCase() ?? "";
+  return {
+    ...(typeWhere ? { type: typeWhere } : {}),
+    ...(Object.keys(createdAtFilter).length > 0
+      ? { createdAt: createdAtFilter }
+      : {}),
+    ...(q
+      ? {
+          OR: [
+            { referenceCode: { contains: q, mode: "insensitive" } },
+            { note: { contains: q, mode: "insensitive" } },
+            { medicine: { name: { contains: q, mode: "insensitive" } } },
+            { medicine: { code: { contains: q, mode: "insensitive" } } },
+            {
+              medicine: {
+                activeIngredient: { contains: q, mode: "insensitive" },
+              },
+            },
+            { batch: { batchNumber: { contains: q, mode: "insensitive" } } },
+          ],
+        }
+      : {}),
+  };
+}
 
-  const filteredRows = q
-    ? rows.filter(
-        (r) =>
-          r.medicine.name.toLowerCase().includes(q) ||
-          r.medicine.code.toLowerCase().includes(q) ||
-          r.medicine.activeIngredient.toLowerCase().includes(q) ||
-          r.referenceCode.toLowerCase().includes(q) ||
-          r.batch.batchNumber.toLowerCase().includes(q) ||
-          (r.note?.toLowerCase().includes(q) ?? false)
-      )
-    : rows;
+function mapTransactionRow(r: RawTransactionRow): StockTransactionDTO {
+  return {
+    id: r.id,
+    type: normalizeTxType(r.type),
+    referenceCode: r.referenceCode,
+    medicineId: r.medicineId,
+    medicineCode: r.medicine.code,
+    medicineName: r.medicine.name,
+    medicineUnit: r.medicine.unit,
+    batchNumber: r.batch.batchNumber,
+    expiryDate: r.batch.expiryDate.toISOString(),
+    quantityChange: r.quantityChange,
+    unitPrice: r.unitPrice,
+    totalAmount: r.totalAmount,
+    balanceAfter: r.balanceAfter,
+    note: r.note,
+    createdAt: r.createdAt.toISOString(),
+  };
+}
+
+/**
+ * Truy vấn lịch sử giao dịch có phân trang cho UI, đồng thời tính tổng hợp
+ * trên TOÀN BỘ tập khớp filter bằng Prisma `groupBy` (không bị cắt 500 dòng).
+ */
+export async function getFilteredTransactions(
+  filters?: TransactionFilterParams
+): Promise<{
+  transactions: StockTransactionDTO[];
+  summary: TransactionSummaryDTO;
+  pagination: TransactionPaginationDTO;
+}> {
+  const where = buildTransactionWhere(filters);
+  const page = Math.max(1, Math.trunc(filters?.page ?? 1));
+  const pageSize = Math.min(
+    MAX_PAGE_SIZE,
+    Math.max(1, Math.trunc(filters?.pageSize ?? DEFAULT_PAGE_SIZE))
+  );
+
+  const [rows, grouped] = await Promise.all([
+    prisma.stockTransaction.findMany({
+      where,
+      include: TRANSACTION_INCLUDE,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    prisma.stockTransaction.groupBy({
+      by: ["type"],
+      where,
+      _count: { id: true },
+      _sum: { totalAmount: true },
+    }),
+  ]);
 
   let importCount = 0;
   let openingCount = 0;
@@ -149,45 +207,33 @@ export async function getFilteredTransactions(
   let totalAuditAmount = 0;
   let totalExportAmount = 0;
 
-  const transactions: StockTransactionDTO[] = filteredRows.map((r) => {
-    const type = normalizeTxType(r.type);
-    if (type === "EXPORT") {
-      exportCount++;
-      totalExportAmount += r.totalAmount;
-    } else if (type === "OPENING_STOCK") {
-      openingCount++;
-      totalOpeningAmount += r.totalAmount;
-    } else if (type === "AUDIT") {
-      auditCount++;
-      totalAuditAmount += r.totalAmount;
-    } else {
-      importCount++;
-      totalImportAmount += r.totalAmount;
-    }
+  for (const group of grouped) {
+    const type = normalizeTxType(group.type);
+    const count = group._count.id;
+    const sum = group._sum.totalAmount ?? 0;
 
-    return {
-      id: r.id,
-      type,
-      referenceCode: r.referenceCode,
-      medicineId: r.medicineId,
-      medicineCode: r.medicine.code,
-      medicineName: r.medicine.name,
-      medicineUnit: r.medicine.unit,
-      batchNumber: r.batch.batchNumber,
-      expiryDate: r.batch.expiryDate.toISOString(),
-      quantityChange: r.quantityChange,
-      unitPrice: r.unitPrice,
-      totalAmount: r.totalAmount,
-      balanceAfter: r.balanceAfter,
-      note: r.note,
-      createdAt: r.createdAt.toISOString(),
-    };
-  });
+    if (type === "EXPORT") {
+      exportCount += count;
+      totalExportAmount += sum;
+    } else if (type === "OPENING_STOCK") {
+      openingCount += count;
+      totalOpeningAmount += sum;
+    } else if (type === "AUDIT") {
+      auditCount += count;
+      totalAuditAmount += sum;
+    } else {
+      importCount += count;
+      totalImportAmount += sum;
+    }
+  }
+
+  const totalCount = importCount + openingCount + auditCount + exportCount;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
   return {
-    transactions,
+    transactions: rows.map(mapTransactionRow),
     summary: {
-      totalCount: transactions.length,
+      totalCount,
       importCount,
       openingCount,
       auditCount,
@@ -197,5 +243,48 @@ export async function getFilteredTransactions(
       totalAuditAmount,
       totalExportAmount,
     },
+    pagination: {
+      page,
+      pageSize,
+      totalCount,
+      totalPages,
+    },
   };
+}
+
+/**
+ * Truy vấn chuyên biệt cho xuất báo cáo Excel/CSV:
+ * - Đẩy toàn bộ điều kiện lọc (`q`, `type`, `from`, `to`) xuống PostgreSQL.
+ * - Tải theo từng lô cursor không bị cắt cứng ở 500 dòng.
+ */
+export async function getTransactionsForExport(
+  filters?: Omit<TransactionFilterParams, "page" | "pageSize">
+): Promise<StockTransactionDTO[]> {
+  const where = buildTransactionWhere(filters);
+  const allRows: StockTransactionDTO[] = [];
+  let cursorId: string | undefined;
+
+  while (allRows.length < MAX_EXPORT_ROWS) {
+    const remaining = MAX_EXPORT_ROWS - allRows.length;
+    const batchSize = Math.min(EXPORT_CHUNK_SIZE, remaining);
+
+    const chunk = await prisma.stockTransaction.findMany({
+      where,
+      include: TRANSACTION_INCLUDE,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: batchSize,
+      ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+    });
+
+    if (chunk.length === 0) break;
+
+    for (const row of chunk) {
+      allRows.push(mapTransactionRow(row));
+    }
+
+    if (chunk.length < batchSize) break;
+    cursorId = chunk[chunk.length - 1].id;
+  }
+
+  return allRows;
 }

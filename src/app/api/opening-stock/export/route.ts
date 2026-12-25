@@ -9,12 +9,11 @@ import {
   buildColumnWidths,
   formatVnDate,
   formatVnDateTime,
-  pad2,
 } from "@/lib/excel-format";
+import { formatDateKeyVn } from "@/lib/date-vn";
 
 function getFileDateStamp(): string {
-  const now = new Date();
-  return `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}`;
+  return formatDateKeyVn(new Date());
 }
 
 export async function GET(request: NextRequest) {

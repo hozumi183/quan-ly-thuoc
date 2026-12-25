@@ -15,6 +15,7 @@ import type {
   InventoryAuditDTO,
 } from "@/lib/validations/audit";
 import { formatDate, formatDateTime, formatVND } from "@/lib/utils";
+import { getTodayInputValueVn } from "@/lib/date-vn";
 import {
   Card,
   CardContent,
@@ -58,14 +59,6 @@ const AUDIT_REASON_SUGGESTIONS = [
   "Nhập sai số liệu",
 ];
 
-function getTodayInputValue(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const dd = String(now.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
 function formatSignedNumber(n: number): string {
   if (n > 0) return `+${n}`;
   return String(n);
@@ -83,7 +76,7 @@ export function AuditClient({
   const [search, setSearch] = useState("");
   const [showZeroStock, setShowZeroStock] = useState(false);
   const [onlyDiff, setOnlyDiff] = useState(false);
-  const [auditDate, setAuditDate] = useState(getTodayInputValue);
+  const [auditDate, setAuditDate] = useState(getTodayInputValueVn);
   const [note, setNote] = useState("Kiểm kê định kỳ");
 
   // Map batchId -> { actual: string (trống = chưa đếm), reason: string }
