@@ -2,18 +2,32 @@ import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
-function addDays(base: Date, days: number): Date {
-  const result = new Date(base);
-  result.setDate(result.getDate() + days);
-  result.setHours(0, 0, 0, 0);
-  return result;
+function addDaysUtc(baseUtc: Date, days: number): Date {
+  return new Date(baseUtc.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
 async function main() {
-  console.log("Bắt đầu seed dữ liệu mẫu kho thuốc (idempotent)...");
+  if (
+    process.env.NODE_ENV === "production" &&
+    process.env.ALLOW_PRODUCTION_SEED !== "true"
+  ) {
+    console.error(
+      "[seed] Đã chặn chạy seed trên môi trường production để bảo vệ dữ liệu thật. Nếu thực sự cần, hãy truyền ALLOW_PRODUCTION_SEED=true."
+    );
+    process.exit(1);
+  }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  console.log("Bắt đầu seed dữ liệu mẫu kho thuốc (idempotent, không ghi đè dữ liệu hiện có)...");
+
+  const now = new Date();
+  const vnShifted = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  const today = new Date(
+    Date.UTC(
+      vnShifted.getUTCFullYear(),
+      vnShifted.getUTCMonth(),
+      vnShifted.getUTCDate()
+    )
+  );
 
   // 1. Upsert Nhà cung cấp mẫu
   const suppliersInput = [
@@ -38,7 +52,7 @@ async function main() {
     suppliersInput.map((s) =>
       prisma.supplier.upsert({
         where: { name: s.name },
-        update: { phone: s.phone, address: s.address },
+        update: {},
         create: s,
       })
     )
@@ -124,14 +138,7 @@ async function main() {
     medicinesData.map((m) =>
       prisma.medicine.upsert({
         where: { code: m.code },
-        update: {
-          name: m.name,
-          activeIngredient: m.activeIngredient,
-          unit: m.unit,
-          importPrice: m.importPrice,
-          sellPrice: m.sellPrice,
-          minStock: m.minStock,
-        },
+        update: {},
         create: m,
       })
     )
@@ -151,20 +158,21 @@ async function main() {
     return;
   }
 
-  const importDate1 = addDays(today, -10);
-  importDate1.setHours(9, 15, 0, 0);
+  const importDate1 = new Date(
+    addDaysUtc(today, -10).getTime() + 2 * 60 * 60 * 1000 + 15 * 60 * 1000
+  ); // 09:15 giờ VN
 
   const batchConfigs = [
-    { code: "TH0001", batchNumber: "LOT-HP-2601", expiryDate: addDays(today, 25), qty: 18, price: 18000 },
-    { code: "TH0001", batchNumber: "LOT-HP-2608", expiryDate: addDays(today, 240), qty: 45, price: 18000 },
-    { code: "TH0002", batchNumber: "LOT-AM-2602", expiryDate: addDays(today, 48), qty: 12, price: 42000 },
-    { code: "TH0002", batchNumber: "LOT-AM-2609", expiryDate: addDays(today, 300), qty: 25, price: 42000 },
-    { code: "TH0003", batchNumber: "LOT-OM-2605", expiryDate: addDays(today, 180), qty: 10, price: 30000 },
-    { code: "TH0004", batchNumber: "LOT-VC-OLD", expiryDate: addDays(today, -5), qty: 6, price: 21000 },
-    { code: "TH0004", batchNumber: "LOT-VC-2606", expiryDate: addDays(today, 150), qty: 35, price: 22000 },
-    { code: "TH0005", batchNumber: "LOT-LO-2603", expiryDate: addDays(today, 35), qty: 12, price: 8000 },
-    { code: "TH0006", batchNumber: "LOT-BB-2610", expiryDate: addDays(today, 365), qty: 40, price: 15000 },
-    { code: "TH0007", batchNumber: "LOT-NM-2611", expiryDate: addDays(today, 400), qty: 80, price: 6500 },
+    { code: "TH0001", batchNumber: "LOT-HP-2601", expiryDate: addDaysUtc(today, 25), qty: 18, price: 18000 },
+    { code: "TH0001", batchNumber: "LOT-HP-2608", expiryDate: addDaysUtc(today, 240), qty: 45, price: 18000 },
+    { code: "TH0002", batchNumber: "LOT-AM-2602", expiryDate: addDaysUtc(today, 48), qty: 12, price: 42000 },
+    { code: "TH0002", batchNumber: "LOT-AM-2609", expiryDate: addDaysUtc(today, 300), qty: 25, price: 42000 },
+    { code: "TH0003", batchNumber: "LOT-OM-2605", expiryDate: addDaysUtc(today, 180), qty: 10, price: 30000 },
+    { code: "TH0004", batchNumber: "LOT-VC-OLD", expiryDate: addDaysUtc(today, -5), qty: 6, price: 21000 },
+    { code: "TH0004", batchNumber: "LOT-VC-2606", expiryDate: addDaysUtc(today, 150), qty: 35, price: 22000 },
+    { code: "TH0005", batchNumber: "LOT-LO-2603", expiryDate: addDaysUtc(today, 35), qty: 12, price: 8000 },
+    { code: "TH0006", batchNumber: "LOT-BB-2610", expiryDate: addDaysUtc(today, 365), qty: 40, price: 15000 },
+    { code: "TH0007", batchNumber: "LOT-NM-2611", expiryDate: addDaysUtc(today, 400), qty: 80, price: 6500 },
   ];
 
   const totalImport1 = batchConfigs.reduce((sum, b) => sum + b.qty * b.price, 0);
@@ -243,8 +251,9 @@ async function main() {
   }
 
   // 4. Seed 2 Hóa đơn bán lẻ mẫu (hôm qua và hôm nay) theo nguyên tắc FEFO
-  const yesterdaySaleTime = addDays(today, -1);
-  yesterdaySaleTime.setHours(15, 30, 0, 0);
+  const yesterdaySaleTime = new Date(
+    addDaysUtc(today, -1).getTime() + 8 * 60 * 60 * 1000 + 30 * 60 * 1000
+  ); // 15:30 giờ VN
 
   const saleItemsSpec = [
     {

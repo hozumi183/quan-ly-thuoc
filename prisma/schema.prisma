@@ -107,6 +107,7 @@ model ImportReceipt {
 
   @@index([importDate])
   @@index([type, importDate])
+  @@index([supplierId])
   @@index([createdById])
 }
 
@@ -125,6 +126,10 @@ model ImportItem {
   receipt     ImportReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
   medicine    Medicine      @relation(fields: [medicineId], references: [id])
   batch       MedicineBatch @relation(fields: [batchId], references: [id])
+
+  @@index([receiptId])
+  @@index([medicineId])
+  @@index([batchId])
 }
 
 /// 6. Hóa đơn bán lẻ / Phiếu xuất kho (POS)
@@ -160,6 +165,10 @@ model SaleItem {
   invoice    SaleInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   medicine   Medicine      @relation(fields: [medicineId], references: [id])
   batch      MedicineBatch @relation(fields: [batchId], references: [id])
+
+  @@index([invoiceId])
+  @@index([medicineId])
+  @@index([batchId])
 }
 
 /// 8. Nhật ký biến động kho (Sổ cái thống nhất cho tra cứu & xuất CSV/Excel)
@@ -184,6 +193,8 @@ model StockTransaction {
   @@index([createdAt])
   @@index([type, createdAt])
   @@index([medicineId, createdAt])
+  @@index([batchId])
+  @@index([referenceCode])
   @@index([createdById])
 }
 
@@ -227,6 +238,7 @@ model InventoryAuditItem {
   medicine        Medicine       @relation(fields: [medicineId], references: [id])
   batch           MedicineBatch  @relation(fields: [batchId], references: [id])
 
+  @@index([auditId])
   @@index([medicineId])
   @@index([batchId])
 }

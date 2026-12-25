@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError, parseJsonBody } from "@/lib/api-error";
 import {
   createImportReceiptSchema,
   RECEIPT_TYPES,
@@ -41,11 +43,7 @@ export async function GET(request: NextRequest) {
     );
     return NextResponse.json(data);
   } catch (error) {
-    console.error("GET /api/imports error:", error);
-    return NextResponse.json(
-      { error: "Không thể tải danh sách phiếu nhập kho" },
-      { status: 500 }
-    );
+    return handleApiError(error, "GET /api/imports");
   }
 }
 
@@ -54,7 +52,7 @@ export async function POST(request: NextRequest) {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    const body = await request.json();
+    const body = await parseJsonBody(request);
     const parsed = createImportReceiptSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -62,7 +60,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error: firstIssue?.message ?? "Dữ liệu phiếu nhập không hợp lệ",
-          fieldErrors: parsed.error.flatten().fieldErrors,
+          fieldErrors: z.flattenError(parsed.error).fieldErrors,
         },
         { status: 400 }
       );
@@ -84,11 +82,6 @@ export async function POST(request: NextRequest) {
     );
     return NextResponse.json({ receipt }, { status: 201 });
   } catch (error) {
-    console.error("POST /api/imports error:", error);
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Không thể lưu phiếu nhập kho";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return handleApiError(error, "POST /api/imports");
   }
 }

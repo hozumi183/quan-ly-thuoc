@@ -24,7 +24,7 @@ export const createAuditSchema = z
     data.items.forEach((item, idx) => {
       if (seen.has(item.batchId)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["items", idx, "batchId"],
           message: "Không được kiểm kê trùng lặp cùng một lô thuốc trong một phiếu",
         });

@@ -9,6 +9,21 @@ import {
 
 export { pad2 };
 
+/**
+ * Chống CSV / Excel Formula Injection (DDE Injection):
+ * Nếu chuỗi bắt đầu bằng =, +, -, @, \t, \r (kể cả sau khoảng trắng đầu),
+ * tự động thêm dấu nháy đơn (') ở đầu để Excel hiểu là văn bản thuần.
+ */
+export function sanitizeSpreadsheetString(
+  value: string | null | undefined
+): string {
+  const str = String(value ?? "");
+  if (/^[\s]*[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
 /** Định dạng cố định DD/MM/YYYY HH:mm theo giờ VN cho Excel (ép kiểu chuỗi t: 's') */
 export function formatVnDateTime(dateInput: Date | string): string {
   return formatDateTimeVn(dateInput);

@@ -72,6 +72,20 @@ export interface DashboardDataDTO {
   recentActivities: RecentActivityDTO[];
 }
 
+interface LowStockSqlRow {
+  id: string;
+  code: string;
+  name: string;
+  unit: string;
+  minStock: number;
+  validStock: bigint | number;
+}
+
+interface DailySumSqlRow {
+  dateKey: string;
+  total: bigint | number;
+}
+
 export async function getDashboardData(): Promise<DashboardDataDTO> {
   const now = new Date();
   const todayExpiry = getTodayDateOnlyUtc(now);
@@ -82,27 +96,45 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
   const sevenDaysAgoVn = getStartOfDayOffsetVn(-6, now);
 
   const [
-    medicines,
+    totalMedicines,
+    activeBatchesCount,
+    lowStockRows,
     todaySalesAgg,
     monthSalesAgg,
     expiringOrExpiredBatches,
-    recentInvoices7d,
-    recentImports7d,
+    dailyRevenueRows,
+    dailyImportRows,
     recentLogs,
   ] = await Promise.all([
-    prisma.medicine.findMany({
+    prisma.medicine.count({
       where: { isActive: true },
-      include: {
-        batches: {
-          where: {
-            remainingQty: { gt: 0 },
-            expiryDate: { gte: todayExpiry },
-          },
-          select: { remainingQty: true },
-        },
-      },
-      orderBy: { name: "asc" },
     }),
+    prisma.medicineBatch.count({
+      where: {
+        remainingQty: { gt: 0 },
+        expiryDate: { gte: todayExpiry },
+        medicine: { isActive: true },
+      },
+    }),
+    // Tính trực tiếp thuốc dưới ngưỡng tồn tối thiểu bằng SQL (không tải cả bảng Medicine lên RAM)
+    prisma.$queryRaw<LowStockSqlRow[]>`
+      SELECT
+        m."id",
+        m."code",
+        m."name",
+        m."unit",
+        m."minStock",
+        COALESCE(SUM(b."remainingQty"), 0) AS "validStock"
+      FROM "Medicine" m
+      LEFT JOIN "MedicineBatch" b
+        ON b."medicineId" = m."id"
+        AND b."remainingQty" > 0
+        AND b."expiryDate" >= ${todayExpiry}
+      WHERE m."isActive" = true
+      GROUP BY m."id", m."code", m."name", m."unit", m."minStock"
+      HAVING COALESCE(SUM(b."remainingQty"), 0) < m."minStock"
+      ORDER BY COALESCE(SUM(b."remainingQty"), 0) ASC, m."name" ASC
+    `,
     prisma.saleInvoice.aggregate({
       where: { saleDate: { gte: startOfTodayVn } },
       _sum: { totalAmount: true },
@@ -126,16 +158,27 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
       },
       orderBy: [{ expiryDate: "asc" }],
     }),
-    prisma.saleInvoice.findMany({
-      where: { saleDate: { gte: sevenDaysAgoVn } },
-      select: { saleDate: true, totalAmount: true },
-    }),
-    prisma.importReceipt.findMany({
-      where: { importDate: { gte: sevenDaysAgoVn }, type: "IMPORT" },
-      select: { importDate: true, totalAmount: true },
-    }),
+    // Tổng hợp doanh thu 7 ngày theo lịch Việt Nam (UTC+7) trực tiếp tại PostgreSQL
+    prisma.$queryRaw<DailySumSqlRow[]>`
+      SELECT
+        TO_CHAR("saleDate" + INTERVAL '7 hours', 'YYYY-MM-DD') AS "dateKey",
+        COALESCE(SUM("totalAmount"), 0) AS "total"
+      FROM "SaleInvoice"
+      WHERE "saleDate" >= ${sevenDaysAgoVn}
+      GROUP BY 1
+    `,
+    // Tổng hợp chi phí nhập hàng mới (IMPORT) 7 ngày theo lịch Việt Nam (UTC+7) tại PostgreSQL
+    prisma.$queryRaw<DailySumSqlRow[]>`
+      SELECT
+        TO_CHAR("importDate" + INTERVAL '7 hours', 'YYYY-MM-DD') AS "dateKey",
+        COALESCE(SUM("totalAmount"), 0) AS "total"
+      FROM "ImportReceipt"
+      WHERE "importDate" >= ${sevenDaysAgoVn}
+        AND "type" = 'IMPORT'
+      GROUP BY 1
+    `,
     prisma.stockTransaction.findMany({
-      orderBy: [{ createdAt: "desc" }],
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 6,
       include: {
         medicine: { select: { name: true, unit: true } },
@@ -144,25 +187,14 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
     }),
   ]);
 
-  let activeBatchesCount = 0;
-  const lowStockMedicines: LowStockMedicineDTO[] = [];
-
-  for (const med of medicines) {
-    activeBatchesCount += med.batches.length;
-    const validStock = med.batches.reduce((sum, b) => sum + b.remainingQty, 0);
-    if (validStock < med.minStock) {
-      lowStockMedicines.push({
-        id: med.id,
-        code: med.code,
-        name: med.name,
-        unit: med.unit,
-        validStock,
-        minStock: med.minStock,
-      });
-    }
-  }
-
-  lowStockMedicines.sort((a, b) => a.validStock - b.validStock);
+  const lowStockMedicines: LowStockMedicineDTO[] = lowStockRows.map((row) => ({
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    unit: row.unit,
+    validStock: Number(row.validStock),
+    minStock: row.minStock,
+  }));
 
   let expiring30Count = 0;
   let expiring60Count = 0;
@@ -215,16 +247,14 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
     });
   }
 
-  for (const inv of recentInvoices7d) {
-    const key = formatDateKeyVn(inv.saleDate, "-");
-    const entry = trendMap.get(key);
-    if (entry) entry.revenue += Number(inv.totalAmount);
+  for (const row of dailyRevenueRows) {
+    const entry = trendMap.get(row.dateKey);
+    if (entry) entry.revenue = Number(row.total);
   }
 
-  for (const imp of recentImports7d) {
-    const key = formatDateKeyVn(imp.importDate, "-");
-    const entry = trendMap.get(key);
-    if (entry) entry.importAmount += Number(imp.totalAmount);
+  for (const row of dailyImportRows) {
+    const entry = trendMap.get(row.dateKey);
+    if (entry) entry.importAmount = Number(row.total);
   }
 
   const dailyTrend = Array.from(trendMap.values());
@@ -254,7 +284,7 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
 
   return {
     kpis: {
-      totalMedicines: medicines.length,
+      totalMedicines,
       activeBatchesCount,
       todayRevenue: Number(todaySalesAgg._sum.totalAmount ?? 0),
       todayInvoiceCount: todaySalesAgg._count.id,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 import { prisma } from "@/lib/prisma";
 
 export async function POST(
@@ -34,10 +35,6 @@ export async function POST(
 
     return NextResponse.json({ medicine: restored });
   } catch (error) {
-    console.error("POST /api/medicines/[id]/restore error:", error);
-    return NextResponse.json(
-      { error: "Không thể khôi phục thuốc." },
-      { status: 500 }
-    );
+    return handleApiError(error, "POST /api/medicines/[id]/restore");
   }
 }

@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError, parseJsonBody } from "@/lib/api-error";
 import {
   createUserSchema,
   updateUserSchema,
@@ -45,11 +46,7 @@ export async function GET() {
 
     return NextResponse.json({ users });
   } catch (error) {
-    console.error("GET /api/users error:", error);
-    return NextResponse.json(
-      { error: "Không thể tải danh sách tài khoản." },
-      { status: 500 }
-    );
+    return handleApiError(error, "GET /api/users");
   }
 }
 
@@ -58,15 +55,7 @@ export async function POST(request: NextRequest) {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    let body: unknown;
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json(
-        { error: "Dữ liệu tạo tài khoản không hợp lệ." },
-        { status: 400 }
-      );
-    }
+    const body = await parseJsonBody(request);
 
     const parsed = createUserSchema.safeParse(body);
     if (!parsed.success) {
@@ -120,11 +109,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("POST /api/users error:", error);
-    return NextResponse.json(
-      { error: "Không thể tạo tài khoản mới." },
-      { status: 500 }
-    );
+    return handleApiError(error, "POST /api/users");
   }
 }
 
@@ -133,15 +118,7 @@ export async function PATCH(request: NextRequest) {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    let body: unknown;
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json(
-        { error: "Dữ liệu cập nhật tài khoản không hợp lệ." },
-        { status: 400 }
-      );
-    }
+    const body = await parseJsonBody(request);
 
     const parsed = updateUserSchema.safeParse(body);
     if (!parsed.success) {
@@ -224,10 +201,6 @@ export async function PATCH(request: NextRequest) {
       },
     });
   } catch (error) {
-    console.error("PATCH /api/users error:", error);
-    return NextResponse.json(
-      { error: "Không thể cập nhật tài khoản." },
-      { status: 500 }
-    );
+    return handleApiError(error, "PATCH /api/users");
   }
 }

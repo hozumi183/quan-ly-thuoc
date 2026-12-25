@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError, parseJsonBody } from "@/lib/api-error";
 import { prisma } from "@/lib/prisma";
 import { medicineSchema } from "@/lib/validations/medicine";
 import { getMedicinesWithStock } from "@/lib/services/medicine-service";
@@ -19,11 +21,7 @@ export async function GET(request: NextRequest) {
     const result = await getMedicinesWithStock({ q, status, includeInactive });
     return NextResponse.json(result);
   } catch (error) {
-    console.error("GET /api/medicines error:", error);
-    return NextResponse.json(
-      { error: "Không thể tải danh mục thuốc" },
-      { status: 500 }
-    );
+    return handleApiError(error, "GET /api/medicines");
   }
 }
 
@@ -32,7 +30,7 @@ export async function POST(request: NextRequest) {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    const body = await request.json();
+    const body = await parseJsonBody(request);
     const parsed = medicineSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -40,7 +38,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error: firstIssue?.message ?? "Dữ liệu thuốc không hợp lệ",
-          fieldErrors: parsed.error.flatten().fieldErrors,
+          fieldErrors: z.flattenError(parsed.error).fieldErrors,
         },
         { status: 400 }
       );
@@ -67,10 +65,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ medicine: created }, { status: 201 });
   } catch (error) {
-    console.error("POST /api/medicines error:", error);
-    return NextResponse.json(
-      { error: "Không thể thêm thuốc mới" },
-      { status: 500 }
-    );
+    return handleApiError(error, "POST /api/medicines");
   }
 }

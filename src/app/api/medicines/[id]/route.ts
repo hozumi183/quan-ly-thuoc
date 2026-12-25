@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError, parseJsonBody } from "@/lib/api-error";
 import { prisma } from "@/lib/prisma";
 import { medicineSchema } from "@/lib/validations/medicine";
 
@@ -30,11 +32,7 @@ export async function GET(
 
     return NextResponse.json({ medicine });
   } catch (error) {
-    console.error("GET /api/medicines/[id] error:", error);
-    return NextResponse.json(
-      { error: "Không thể tải thông tin thuốc" },
-      { status: 500 }
-    );
+    return handleApiError(error, "GET /api/medicines/[id]");
   }
 }
 
@@ -47,7 +45,7 @@ export async function PATCH(
 
   try {
     const { id } = await context.params;
-    const body = await request.json();
+    const body = await parseJsonBody(request);
     const parsed = medicineSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -55,7 +53,7 @@ export async function PATCH(
       return NextResponse.json(
         {
           error: firstIssue?.message ?? "Dữ liệu cập nhật không hợp lệ",
-          fieldErrors: parsed.error.flatten().fieldErrors,
+          fieldErrors: z.flattenError(parsed.error).fieldErrors,
         },
         { status: 400 }
       );
@@ -108,11 +106,7 @@ export async function PATCH(
 
     return NextResponse.json({ medicine: updated });
   } catch (error) {
-    console.error("PATCH /api/medicines/[id] error:", error);
-    return NextResponse.json(
-      { error: "Không thể cập nhật thông tin thuốc" },
-      { status: 500 }
-    );
+    return handleApiError(error, "PATCH /api/medicines/[id]");
   }
 }
 
@@ -160,10 +154,6 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("DELETE /api/medicines/[id] error:", error);
-    return NextResponse.json(
-      { error: "Không thể xóa thuốc" },
-      { status: 500 }
-    );
+    return handleApiError(error, "DELETE /api/medicines/[id]");
   }
 }

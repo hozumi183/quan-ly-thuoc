@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   getDaysBetweenUtc,
@@ -24,39 +25,49 @@ export async function getMedicinesWithStock(params?: {
   includeInactive?: boolean;
 }): Promise<{ medicines: MedicineWithStockDTO[]; nextSuggestedCode: string }> {
   const todayExpiry = getTodayDateOnlyUtc();
+  const q = params?.q?.trim() ?? "";
+  const statusFilter = params?.status ?? "all";
 
-  const [rawMedicines, allCodes] = await Promise.all([
+  const where: Prisma.MedicineWhereInput = {
+    ...(params?.includeInactive ? {} : { isActive: true }),
+    ...(q
+      ? {
+          OR: [
+            { code: { contains: q, mode: "insensitive" } },
+            { name: { contains: q, mode: "insensitive" } },
+            { activeIngredient: { contains: q, mode: "insensitive" } },
+          ],
+        }
+      : {}),
+  };
+
+  const [rawMedicines, maxCodeRows] = await Promise.all([
     prisma.medicine.findMany({
-      where: params?.includeInactive ? undefined : { isActive: true },
+      where,
       include: {
+        // Chỉ tải các lô còn tồn kho để tiết kiệm băng thông & RAM trên Neon
         batches: {
+          where: { remainingQty: { gt: 0 } },
           orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
         },
         _count: {
           select: {
+            batches: true,
             stockLogs: true,
           },
         },
       },
       orderBy: [{ code: "asc" }],
     }),
-    prisma.medicine.findMany({
-      select: { code: true },
-    }),
+    prisma.$queryRaw<Array<{ maxNum: number | bigint | null }>>`
+      SELECT COALESCE(MAX(CAST(SUBSTRING("code" FROM 3) AS INTEGER)), 0) AS "maxNum"
+      FROM "Medicine"
+      WHERE "code" ~* '^TH[0-9]+$'
+    `,
   ]);
 
-  let maxNum = 0;
-  for (const row of allCodes) {
-    const match = /^TH(\d+)$/i.exec(row.code);
-    if (match) {
-      const n = Number.parseInt(match[1], 10);
-      if (n > maxNum) maxNum = n;
-    }
-  }
+  const maxNum = Number(maxCodeRows[0]?.maxNum ?? 0);
   const nextSuggestedCode = `TH${String(maxNum + 1).padStart(4, "0")}`;
-
-  const q = params?.q?.trim().toLowerCase() ?? "";
-  const statusFilter = params?.status ?? "all";
 
   const mapped: MedicineWithStockDTO[] = rawMedicines.map((med) => {
     let validStock = 0;
@@ -112,7 +123,7 @@ export async function getMedicinesWithStock(params?: {
       sellPrice: med.sellPrice,
       minStock: med.minStock,
       isActive: med.isActive,
-      hasActivity: med.batches.length > 0 || med._count.stockLogs > 0,
+      hasActivity: med._count.batches > 0 || med._count.stockLogs > 0,
       validStock,
       expiredStock,
       nearestExpiryDate,
@@ -124,17 +135,10 @@ export async function getMedicinesWithStock(params?: {
     };
   });
 
-  const filtered = mapped.filter((m) => {
-    if (statusFilter !== "all" && m.stockStatus !== statusFilter) {
-      return false;
-    }
-    if (!q) return true;
-    return (
-      m.code.toLowerCase().includes(q) ||
-      m.name.toLowerCase().includes(q) ||
-      m.activeIngredient.toLowerCase().includes(q)
-    );
-  });
+  const filtered =
+    statusFilter === "all"
+      ? mapped
+      : mapped.filter((m) => m.stockStatus === statusFilter);
 
   return { medicines: filtered, nextSuggestedCode };
 }

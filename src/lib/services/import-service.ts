@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { AppError } from "@/lib/api-error";
 import { nextDailyDocumentCode } from "@/lib/code-counter";
 import {
   formatDateKeyVn,
@@ -80,7 +81,10 @@ export async function createImportReceiptTx(
   });
 
   if (medicines.length !== uniqueMedicineIds.length) {
-    throw new Error("Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh.");
+    throw new AppError(
+      "Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh.",
+      400
+    );
   }
 
   const medicineNameById = new Map(medicines.map((m) => [m.id, m.name]));
@@ -100,15 +104,17 @@ export async function createImportReceiptTx(
   for (const item of normalizedItems) {
     const medName = medicineNameById.get(item.medicineId) ?? item.medicineId;
     if (receiptType === "IMPORT" && item.expiryDate < todayExpiry) {
-      throw new Error(
-        `Không được nhập lô "${item.batchNumber}" của thuốc "${medName}" đã hết hạn sử dụng vào phiếu nhập hàng mới.`
+      throw new AppError(
+        `Không được nhập lô "${item.batchNumber}" của thuốc "${medName}" đã hết hạn sử dụng vào phiếu nhập hàng mới.`,
+        400
       );
     }
 
     const batchKey = `${item.medicineId}|${item.batchNumber}|${item.expiryDate.toISOString()}`;
     if (seenBatchKeys.has(batchKey)) {
-      throw new Error(
-        `Trong cùng phiếu có dòng trùng Thuốc "${medName}", Số lô "${item.batchNumber}" và Hạn sử dụng. Vui lòng gộp số lượng lại để tránh nhập đúp.`
+      throw new AppError(
+        `Trong cùng phiếu có dòng trùng Thuốc "${medName}", Số lô "${item.batchNumber}" và Hạn sử dụng. Vui lòng gộp số lượng lại để tránh nhập đúp.`,
+        400
       );
     }
     seenBatchKeys.add(batchKey);
@@ -140,22 +146,60 @@ export async function createImportReceiptTx(
     },
   });
 
-  // 5. Cộng dồn tồn kho vào MedicineBatch (giá vốn bình quân gia quyền nếu lô cũ còn tồn), tạo ImportItem và ghi StockTransaction
+  // 5. Gom đọc toàn bộ lô hiện có & tồn khả dụng 1 lần trước vòng lặp (giảm N+1)
+  const [existingBatches, initialValidStockGroups] = await Promise.all([
+    tx.medicineBatch.findMany({
+      where: { medicineId: { in: uniqueMedicineIds } },
+      select: {
+        id: true,
+        medicineId: true,
+        batchNumber: true,
+        expiryDate: true,
+        remainingQty: true,
+        importPrice: true,
+      },
+    }),
+    tx.medicineBatch.groupBy({
+      by: ["medicineId"],
+      where: {
+        medicineId: { in: uniqueMedicineIds },
+        remainingQty: { gt: 0 },
+        expiryDate: { gte: todayExpiry },
+      },
+      _sum: { remainingQty: true },
+    }),
+  ]);
+
+  const existingBatchMap = new Map(
+    existingBatches.map((b) => [
+      `${b.medicineId}|${b.batchNumber}|${normalizeExpiryDateUtc(b.expiryDate).toISOString()}`,
+      b,
+    ])
+  );
+
+  const runningValidStockByMed = new Map<string, number>(
+    initialValidStockGroups.map((g) => [
+      g.medicineId,
+      g._sum.remainingQty ?? 0,
+    ])
+  );
+
+  const defaultTxNote =
+    receiptType === "OPENING_STOCK"
+      ? input.note?.trim() || "Nhập tồn đầu kỳ"
+      : `Nhập từ ${supplierName}`;
+
+  const importItemsData: Prisma.ImportItemCreateManyInput[] = [];
+  const stockTransactionsData: Prisma.StockTransactionCreateManyInput[] = [];
+
+  // Cộng dồn tồn kho vào MedicineBatch (giá vốn bình quân gia quyền nếu lô cũ còn tồn)
   for (const item of normalizedItems) {
     const { expiryDate, batchNumber } = item;
     const subtotal = item.quantity * item.unitPrice;
+    const batchKey = `${item.medicineId}|${batchNumber}|${expiryDate.toISOString()}`;
+    const existingBatch = existingBatchMap.get(batchKey);
 
-    const existingBatch = await tx.medicineBatch.findUnique({
-      where: {
-        medicineId_batchNumber_expiryDate: {
-          medicineId: item.medicineId,
-          batchNumber,
-          expiryDate,
-        },
-      },
-    });
-
-    let batch;
+    let batchId: string;
     if (existingBatch) {
       const oldQty = existingBatch.remainingQty;
       const oldPrice = existingBatch.importPrice;
@@ -167,16 +211,18 @@ export async function createImportReceiptTx(
             )
           : item.unitPrice;
 
-      batch = await tx.medicineBatch.update({
+      const updated = await tx.medicineBatch.update({
         where: { id: existingBatch.id },
         data: {
           initialQty: { increment: item.quantity },
           remainingQty: { increment: item.quantity },
           importPrice: weightedImportPrice,
         },
+        select: { id: true },
       });
+      batchId = updated.id;
     } else {
-      batch = await tx.medicineBatch.create({
+      const created = await tx.medicineBatch.create({
         data: {
           medicineId: item.medicineId,
           batchNumber,
@@ -185,54 +231,48 @@ export async function createImportReceiptTx(
           remainingQty: item.quantity,
           importPrice: item.unitPrice,
         },
+        select: { id: true },
       });
+      batchId = created.id;
     }
 
-    await tx.importItem.create({
-      data: {
-        receiptId: receipt.id,
-        medicineId: item.medicineId,
-        batchId: batch.id,
-        batchNumber,
-        expiryDate,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        subtotal: BigInt(subtotal),
-      },
+    // Cập nhật tổng tồn khả dụng sau giao dịch
+    let balanceAfter = runningValidStockByMed.get(item.medicineId) ?? 0;
+    if (expiryDate >= todayExpiry) {
+      balanceAfter += item.quantity;
+      runningValidStockByMed.set(item.medicineId, balanceAfter);
+    }
+
+    importItemsData.push({
+      receiptId: receipt.id,
+      medicineId: item.medicineId,
+      batchId,
+      batchNumber,
+      expiryDate,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      subtotal: BigInt(subtotal),
     });
 
-    // Tính tổng tồn kho khả dụng (chưa hết hạn) của thuốc này sau khi nhập
-    const validStockAgg = await tx.medicineBatch.aggregate({
-      where: {
-        medicineId: item.medicineId,
-        remainingQty: { gt: 0 },
-        expiryDate: { gte: todayExpiry },
-      },
-      _sum: { remainingQty: true },
+    stockTransactionsData.push({
+      type: receiptType,
+      referenceCode: receipt.code,
+      medicineId: item.medicineId,
+      batchId,
+      quantityChange: item.quantity,
+      unitPrice: item.unitPrice,
+      totalAmount: BigInt(subtotal),
+      balanceAfter,
+      note: defaultTxNote,
+      createdById: createdById ?? null,
+      createdAt: importDate,
     });
+  }
 
-    const balanceAfter = validStockAgg._sum.remainingQty ?? 0;
-
-    const defaultTxNote =
-      receiptType === "OPENING_STOCK"
-        ? input.note?.trim() || "Nhập tồn đầu kỳ"
-        : `Nhập từ ${supplierName}`;
-
-    await tx.stockTransaction.create({
-      data: {
-        type: receiptType,
-        referenceCode: receipt.code,
-        medicineId: item.medicineId,
-        batchId: batch.id,
-        quantityChange: item.quantity,
-        unitPrice: item.unitPrice,
-        totalAmount: BigInt(subtotal),
-        balanceAfter,
-        note: defaultTxNote,
-        createdById: createdById ?? null,
-        createdAt: importDate,
-      },
-    });
+  // Gom ghi chi tiết phiếu nhập & sổ kho bằng createMany
+  if (importItemsData.length > 0) {
+    await tx.importItem.createMany({ data: importItemsData });
+    await tx.stockTransaction.createMany({ data: stockTransactionsData });
   }
 
   return {

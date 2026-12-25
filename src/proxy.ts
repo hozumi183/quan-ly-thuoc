@@ -4,7 +4,12 @@ import {
   verifySessionToken,
 } from "@/lib/auth-session";
 
-const PUBLIC_PATHS = new Set(["/login", "/api/auth/login", "/api/auth/logout"]);
+const PUBLIC_PATHS = new Set([
+  "/login",
+  "/api/auth/login",
+  "/api/auth/logout",
+  "/api/health",
+]);
 const ADMIN_ONLY_PAGE_PREFIXES = ["/users", "/opening-stock"];
 
 export async function proxy(request: NextRequest) {

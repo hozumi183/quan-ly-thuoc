@@ -96,8 +96,9 @@ export function AuditClient({
 
   const isFirstRenderRef = useRef(true);
 
-  async function refreshAuditData() {
-    const res = await fetch("/api/audits", { cache: "no-store" });
+  async function refreshAuditData(nextIncludeZero = showZeroStock) {
+    const query = nextIncludeZero ? "?includeZeroStock=true" : "";
+    const res = await fetch(`/api/audits${query}`, { cache: "no-store" });
     if (!res.ok) return;
     const data = await res.json();
     setBatches(data.batches);
@@ -382,7 +383,11 @@ export function AuditClient({
               <input
                 type="checkbox"
                 checked={showZeroStock}
-                onChange={(e) => setShowZeroStock(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setShowZeroStock(checked);
+                  void refreshAuditData(checked);
+                }}
                 className="rounded border-input"
               />
               Hiện cả lô tồn hệ thống = 0

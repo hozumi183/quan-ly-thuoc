@@ -1,4 +1,6 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { AppError } from "@/lib/api-error";
 import { computeAuditDifference } from "@/lib/audit";
 import { nextDailyDocumentCode } from "@/lib/code-counter";
 import { resolveImportDateTime } from "@/lib/services/import-service";
@@ -14,17 +16,33 @@ import type {
   InventoryAuditDTO,
 } from "@/lib/validations/audit";
 
-export async function getAuditPageData(): Promise<{
+export async function getAuditPageData(options?: {
+  q?: string;
+  includeZeroStock?: boolean;
+}): Promise<{
   batches: AuditBatchDTO[];
   audits: InventoryAuditDTO[];
 }> {
   const todayExpiry = getTodayDateOnlyUtc();
+  const q = options?.q?.trim() ?? "";
+
+  const batchWhere: Prisma.MedicineBatchWhereInput = {
+    medicine: { isActive: true },
+    ...(options?.includeZeroStock ? {} : { remainingQty: { gt: 0 } }),
+    ...(q
+      ? {
+          OR: [
+            { batchNumber: { contains: q, mode: "insensitive" } },
+            { medicine: { name: { contains: q, mode: "insensitive" } } },
+            { medicine: { code: { contains: q, mode: "insensitive" } } },
+          ],
+        }
+      : {}),
+  };
 
   const [rawBatches, rawAudits] = await Promise.all([
     prisma.medicineBatch.findMany({
-      where: {
-        medicine: { isActive: true },
-      },
+      where: batchWhere,
       include: {
         medicine: {
           select: { code: true, name: true, unit: true },
@@ -141,8 +159,9 @@ export async function createInventoryAudit(
       for (const item of input.items) {
         const batch = batchMap.get(item.batchId);
         if (!batch || !batch.medicine.isActive) {
-          throw new Error(
-            "Có lô thuốc không tồn tại hoặc thuộc mặt hàng đã ngừng kinh doanh."
+          throw new AppError(
+            "Có lô thuốc không tồn tại hoặc thuộc mặt hàng đã ngừng kinh doanh.",
+            400
           );
         }
 
@@ -168,8 +187,9 @@ export async function createInventoryAudit(
       }
 
       if (adjustments.length === 0) {
-        throw new Error(
-          "Không có dòng nào chênh lệch giữa tồn thực tế và tồn hệ thống."
+        throw new AppError(
+          "Không có dòng nào chênh lệch giữa tồn thực tế và tồn hệ thống.",
+          400
         );
       }
 
@@ -201,8 +221,39 @@ export async function createInventoryAudit(
         },
       });
 
-      // 4. Cập nhật remainingQty từng lô (optimistic guard) + tạo InventoryAuditItem + StockTransaction(AUDIT)
-      const createdItems: InventoryAuditDTO["items"] = [];
+      // 4. Gom đọc tồn khả dụng & tồn vật lý 1 lần bằng groupBy trước khi cập nhật từng lô (giảm N+1)
+      const uniqueMedIds = Array.from(
+        new Set(adjustments.map((a) => a.medicineId))
+      );
+
+      const [validStockGroups, physicalStockGroups] = await Promise.all([
+        tx.medicineBatch.groupBy({
+          by: ["medicineId"],
+          where: {
+            medicineId: { in: uniqueMedIds },
+            remainingQty: { gt: 0 },
+            expiryDate: { gte: todayExpiry },
+          },
+          _sum: { remainingQty: true },
+        }),
+        tx.medicineBatch.groupBy({
+          by: ["medicineId"],
+          where: {
+            medicineId: { in: uniqueMedIds },
+            remainingQty: { gt: 0 },
+          },
+          _sum: { remainingQty: true },
+        }),
+      ]);
+
+      const validBalanceMap = new Map<string, number>(
+        validStockGroups.map((g) => [g.medicineId, g._sum.remainingQty ?? 0])
+      );
+      const physicalBalanceMap = new Map<string, number>(
+        physicalStockGroups.map((g) => [g.medicineId, g._sum.remainingQty ?? 0])
+      );
+
+      const stockTransactionsData: Prisma.StockTransactionCreateManyInput[] = [];
 
       for (const adj of adjustments) {
         const updated = await tx.medicineBatch.updateMany({
@@ -216,75 +267,73 @@ export async function createInventoryAudit(
         });
 
         if (updated.count === 0) {
-          throw new Error(
-            `Tồn lô ${adj.batchNumber} (${adj.medicineName}) vừa thay đổi, vui lòng tải lại trang và kiểm kê lại.`
+          throw new AppError(
+            `Tồn lô ${adj.batchNumber} (${adj.medicineName}) vừa thay đổi, vui lòng tải lại trang và kiểm kê lại.`,
+            409
           );
         }
 
-        const auditItem = await tx.inventoryAuditItem.create({
-          data: {
-            auditId: audit.id,
-            medicineId: adj.medicineId,
-            batchId: adj.batchId,
-            batchNumber: adj.batchNumber,
-            expiryDate: adj.expiryDate,
-            systemQty: adj.systemQty,
-            actualQty: adj.actualQty,
-            differenceQty: adj.differenceQty,
-            unitCost: adj.unitCost,
-            differenceValue: BigInt(adj.differenceValue),
-            reason: adj.reason,
-          },
-        });
-
-        const validStockAgg = await tx.medicineBatch.aggregate({
-          where: {
-            medicineId: adj.medicineId,
-            remainingQty: { gt: 0 },
-            expiryDate: { gte: todayExpiry },
-          },
-          _sum: { remainingQty: true },
-        });
-        const balanceAfter = validStockAgg._sum.remainingQty ?? 0;
-
         const isExpiredBatch =
           normalizeExpiryDateUtc(adj.expiryDate) < todayExpiry;
+
+        const nextPhysical = Math.max(
+          0,
+          (physicalBalanceMap.get(adj.medicineId) ?? 0) + adj.differenceQty
+        );
+        physicalBalanceMap.set(adj.medicineId, nextPhysical);
+
+        let balanceAfter = validBalanceMap.get(adj.medicineId) ?? 0;
+        if (!isExpiredBatch) {
+          balanceAfter = Math.max(0, balanceAfter + adj.differenceQty);
+          validBalanceMap.set(adj.medicineId, balanceAfter);
+        }
+
         const baseNote =
           adj.reason ||
           input.note?.trim() ||
           "Cân bằng kho sau kiểm kê";
 
-        let txNote = baseNote;
-        if (isExpiredBatch) {
-          const physicalStockAgg = await tx.medicineBatch.aggregate({
-            where: {
-              medicineId: adj.medicineId,
-              remainingQty: { gt: 0 },
-            },
-            _sum: { remainingQty: true },
-          });
-          const physicalAfter = physicalStockAgg._sum.remainingQty ?? 0;
-          txNote = `${baseNote} [Lô hết hạn — không đổi tồn khả dụng; tồn lô sau KK: ${adj.actualQty}, tổng tồn vật lý: ${physicalAfter}]`;
-        }
+        const txNote = isExpiredBatch
+          ? `${baseNote} [Lô hết hạn — không đổi tồn khả dụng; tồn lô sau KK: ${adj.actualQty}, tổng tồn vật lý: ${nextPhysical}]`
+          : baseNote;
 
-        await tx.stockTransaction.create({
-          data: {
-            type: "AUDIT",
-            referenceCode: audit.code,
-            medicineId: adj.medicineId,
-            batchId: adj.batchId,
-            quantityChange: adj.differenceQty,
-            unitPrice: adj.unitCost,
-            totalAmount: BigInt(adj.differenceValue),
-            balanceAfter,
-            note: txNote,
-            createdById: createdById ?? null,
-            createdAt: auditTime,
-          },
+        stockTransactionsData.push({
+          type: "AUDIT",
+          referenceCode: audit.code,
+          medicineId: adj.medicineId,
+          batchId: adj.batchId,
+          quantityChange: adj.differenceQty,
+          unitPrice: adj.unitCost,
+          totalAmount: BigInt(adj.differenceValue),
+          balanceAfter,
+          note: txNote,
+          createdById: createdById ?? null,
+          createdAt: auditTime,
         });
+      }
 
-        createdItems.push({
-          id: auditItem.id,
+      const createdAuditRows = await tx.inventoryAuditItem.createManyAndReturn({
+        data: adjustments.map((adj) => ({
+          auditId: audit.id,
+          medicineId: adj.medicineId,
+          batchId: adj.batchId,
+          batchNumber: adj.batchNumber,
+          expiryDate: adj.expiryDate,
+          systemQty: adj.systemQty,
+          actualQty: adj.actualQty,
+          differenceQty: adj.differenceQty,
+          unitCost: adj.unitCost,
+          differenceValue: BigInt(adj.differenceValue),
+          reason: adj.reason,
+        })),
+        select: { id: true },
+      });
+
+      await tx.stockTransaction.createMany({ data: stockTransactionsData });
+
+      const createdItems: InventoryAuditDTO["items"] = adjustments.map(
+        (adj, idx) => ({
+          id: createdAuditRows[idx].id,
           medicineId: adj.medicineId,
           medicineCode: adj.medicineCode,
           medicineName: adj.medicineName,
@@ -298,8 +347,8 @@ export async function createInventoryAudit(
           unitCost: adj.unitCost,
           differenceValue: adj.differenceValue,
           reason: adj.reason,
-        });
-      }
+        })
+      );
 
       return {
         id: audit.id,

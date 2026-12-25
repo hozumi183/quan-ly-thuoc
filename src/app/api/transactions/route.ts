@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 import { getFilteredTransactions } from "@/lib/services/transaction-service";
 
 export async function GET(request: NextRequest) {
@@ -24,10 +25,6 @@ export async function GET(request: NextRequest) {
     });
     return NextResponse.json(result);
   } catch (error) {
-    console.error("GET /api/transactions error:", error);
-    return NextResponse.json(
-      { error: "Không thể tải lịch sử giao dịch" },
-      { status: 500 }
-    );
+    return handleApiError(error, "GET /api/transactions");
   }
 }

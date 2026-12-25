@@ -1,24 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError, parseJsonBody } from "@/lib/api-error";
 import { createAuditSchema } from "@/lib/validations/audit";
 import {
   createInventoryAudit,
   getAuditPageData,
 } from "@/lib/services/audit-service";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const auth = await requireAuth(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    const data = await getAuditPageData();
+    const { searchParams } = new URL(request.url);
+    const q = searchParams.get("q") ?? undefined;
+    const includeZeroStock = searchParams.get("includeZeroStock") === "true";
+
+    const data = await getAuditPageData({ q, includeZeroStock });
     return NextResponse.json(data);
   } catch (error) {
-    console.error("GET /api/audits error:", error);
-    return NextResponse.json(
-      { error: "Không thể tải dữ liệu kiểm kê kho" },
-      { status: 500 }
-    );
+    return handleApiError(error, "GET /api/audits");
   }
 }
 
@@ -27,7 +29,7 @@ export async function POST(request: NextRequest) {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    const body = await request.json();
+    const body = await parseJsonBody(request);
     const parsed = createAuditSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -35,7 +37,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error: firstIssue?.message ?? "Dữ liệu kiểm kê không hợp lệ",
-          fieldErrors: parsed.error.flatten().fieldErrors,
+          fieldErrors: z.flattenError(parsed.error).fieldErrors,
         },
         { status: 400 }
       );
@@ -47,11 +49,6 @@ export async function POST(request: NextRequest) {
     );
     return NextResponse.json({ audit }, { status: 201 });
   } catch (error) {
-    console.error("POST /api/audits error:", error);
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Không thể chốt phiếu kiểm kê kho";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return handleApiError(error, "POST /api/audits");
   }
 }

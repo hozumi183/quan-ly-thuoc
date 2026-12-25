@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 import {
   getOpeningStockReport,
   type OpeningStockExpiryFilter,
@@ -19,10 +20,6 @@ export async function GET(request: NextRequest) {
     const report = await getOpeningStockReport({ q, expiry });
     return NextResponse.json(report);
   } catch (error) {
-    console.error("GET /api/opening-stock/report error:", error);
-    return NextResponse.json(
-      { error: "Không thể tải báo cáo đối chiếu tồn đầu kỳ" },
-      { status: 500 }
-    );
+    return handleApiError(error, "GET /api/opening-stock/report");
   }
 }

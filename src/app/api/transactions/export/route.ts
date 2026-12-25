@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 import {
   getTransactionsForExport,
   TRANSACTION_TYPE_LABELS,
@@ -13,11 +14,16 @@ import {
   formatIsoDateTime,
   formatVnDate,
   formatVnDateTime,
+  sanitizeSpreadsheetString,
 } from "@/lib/excel-format";
 import { formatDateKeyVn } from "@/lib/date-vn";
 
 function escapeCsvCell(value: string | number | null | undefined): string {
-  const str = String(value ?? "");
+  // Chỉ sanitize giá trị chuỗi (giữ nguyên số âm cho quantityChange/totalAmount)
+  const str =
+    typeof value === "string"
+      ? sanitizeSpreadsheetString(value)
+      : String(value ?? "");
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -93,17 +99,17 @@ function buildRowsForType(
       return [
         timeText,
         TRANSACTION_TYPE_LABELS[t.type],
-        t.referenceCode,
-        t.medicineCode,
-        t.medicineName,
-        t.medicineUnit,
-        t.batchNumber,
+        sanitizeSpreadsheetString(t.referenceCode),
+        sanitizeSpreadsheetString(t.medicineCode),
+        sanitizeSpreadsheetString(t.medicineName),
+        sanitizeSpreadsheetString(t.medicineUnit),
+        sanitizeSpreadsheetString(t.batchNumber),
         expiryText,
         t.quantityChange,
         t.unitPrice,
         t.totalAmount,
         t.balanceAfter,
-        t.note ?? "",
+        sanitizeSpreadsheetString(t.note),
       ];
     });
 
@@ -220,17 +226,17 @@ function buildRowsForType(
 
     return [
       timeText,
-      t.referenceCode,
-      t.medicineCode,
-      t.medicineName,
-      t.medicineUnit,
-      t.batchNumber,
+      sanitizeSpreadsheetString(t.referenceCode),
+      sanitizeSpreadsheetString(t.medicineCode),
+      sanitizeSpreadsheetString(t.medicineName),
+      sanitizeSpreadsheetString(t.medicineUnit),
+      sanitizeSpreadsheetString(t.batchNumber),
       expiryText,
       absQty,
       t.unitPrice,
       t.totalAmount,
       t.balanceAfter,
-      t.note ?? "",
+      sanitizeSpreadsheetString(t.note),
     ];
   });
 
@@ -316,6 +322,8 @@ export async function GET(request: NextRequest) {
           "Content-Type":
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
           "Content-Disposition": `attachment; filename="lich-su-giao-dich-${stamp}.xlsx"`,
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
         },
       });
     }
@@ -353,13 +361,11 @@ export async function GET(request: NextRequest) {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (error) {
-    console.error("GET /api/transactions/export error:", error);
-    return NextResponse.json(
-      { error: "Không thể xuất file lịch sử giao dịch" },
-      { status: 500 }
-    );
+    return handleApiError(error, "GET /api/transactions/export");
   }
 }

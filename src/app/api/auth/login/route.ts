@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { handleApiError, parseJsonBody } from "@/lib/api-error";
 import { loginSchema } from "@/lib/validations/auth";
 import {
   AUTH_COOKIE_NAME,
@@ -10,15 +11,7 @@ import {
 
 export async function POST(request: NextRequest) {
   try {
-    let body: unknown;
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json(
-        { error: "Dữ liệu đăng nhập không hợp lệ." },
-        { status: 400 }
-      );
-    }
+    const body = await parseJsonBody(request);
 
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
@@ -90,10 +83,6 @@ export async function POST(request: NextRequest) {
     response.cookies.set(AUTH_COOKIE_NAME, token, getSessionCookieOptions());
     return response;
   } catch (error) {
-    console.error("POST /api/auth/login error:", error);
-    return NextResponse.json(
-      { error: "Không thể đăng nhập lúc này. Vui lòng thử lại." },
-      { status: 500 }
-    );
+    return handleApiError(error, "POST /api/auth/login");
   }
 }

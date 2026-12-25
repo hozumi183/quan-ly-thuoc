@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { AppError } from "@/lib/api-error";
 import { allocateFefoBatches } from "@/lib/fefo";
 import { nextDailyDocumentCode } from "@/lib/code-counter";
 import {
@@ -50,7 +51,29 @@ export async function createSaleInvoice(
         `;
       }
 
-      // 2. Kiểm tra tồn kho khả dụng & tính phân bổ FEFO cho từng thuốc
+      // 2. Gom đọc toàn bộ thuốc & lô khả dụng trong 1 query duy nhất (tránh N+1)
+      const fetchedMedicines = await tx.medicine.findMany({
+        where: { id: { in: sortedMedicineIds }, isActive: true },
+        include: {
+          batches: {
+            where: {
+              remainingQty: { gt: 0 },
+              expiryDate: { gte: todayExpiry },
+            },
+            orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
+          },
+        },
+      });
+
+      if (fetchedMedicines.length !== sortedMedicineIds.length) {
+        throw new AppError(
+          "Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh.",
+          400
+        );
+      }
+
+      const medicineById = new Map(fetchedMedicines.map((m) => [m.id, m]));
+
       const plannedLines: {
         medicineId: string;
         medicineCode: string;
@@ -63,36 +86,20 @@ export async function createSaleInvoice(
         expiryDate: Date;
         quantity: number;
         subtotal: number;
+        balanceAfter: number;
       }[] = [];
 
       let totalAmount = 0;
 
       for (const medicineId of sortedMedicineIds) {
         const requestedQty = qtyByMedicine.get(medicineId)!;
-        const medicine = await tx.medicine.findFirst({
-          where: { id: medicineId, isActive: true },
-          include: {
-            batches: {
-              where: {
-                remainingQty: { gt: 0 },
-                expiryDate: { gte: todayExpiry },
-              },
-              orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
-            },
-          },
-        });
-
-        if (!medicine) {
-          throw new Error(
-            "Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh."
-          );
-        }
+        const medicine = medicineById.get(medicineId)!;
 
         const batchCostMap = new Map(
           medicine.batches.map((b) => [b.id, b.importPrice])
         );
 
-        const { allocations } = allocateFefoBatches(
+        const { allocations, totalAvailable } = allocateFefoBatches(
           medicine.batches,
           requestedQty,
           todayExpiry,
@@ -100,9 +107,12 @@ export async function createSaleInvoice(
           medicine.unit
         );
 
+        let runningBalance = totalAvailable;
+
         for (const alloc of allocations) {
           const subtotal = alloc.quantity * medicine.sellPrice;
           totalAmount += subtotal;
+          runningBalance -= alloc.quantity;
 
           plannedLines.push({
             medicineId: medicine.id,
@@ -116,48 +126,48 @@ export async function createSaleInvoice(
             expiryDate: alloc.expiryDate,
             quantity: alloc.quantity,
             subtotal,
+            balanceAfter: runningBalance,
           });
         }
       }
 
-    // 3. Tạo Hóa đơn bán lẻ
-    const invoice = await tx.saleInvoice.create({
-      data: {
-        code: invoiceCode,
-        customerName: input.customerName,
-        saleDate: now,
-        totalAmount: BigInt(totalAmount),
-        note: input.note?.trim() || null,
-        createdById: createdById ?? null,
-      },
-      include: {
-        createdBy: { select: { fullName: true } },
-      },
-    });
-
-    // 4. Trừ tồn kho từng lô, tạo SaleItem và ghi sổ StockTransaction (EXPORT)
-    const createdItems: SaleInvoiceDTO["items"] = [];
-
-    for (const line of plannedLines) {
-      // Bảo vệ tránh âm tồn nếu có giao dịch đồng thời
-      const updatedBatch = await tx.medicineBatch.updateMany({
-        where: {
-          id: line.batchId,
-          remainingQty: { gte: line.quantity },
-        },
+      // 3. Tạo Hóa đơn bán lẻ
+      const invoice = await tx.saleInvoice.create({
         data: {
-          remainingQty: { decrement: line.quantity },
+          code: invoiceCode,
+          customerName: input.customerName,
+          saleDate: now,
+          totalAmount: BigInt(totalAmount),
+          note: input.note?.trim() || null,
+          createdById: createdById ?? null,
+        },
+        include: {
+          createdBy: { select: { fullName: true } },
         },
       });
 
-      if (updatedBatch.count === 0) {
-        throw new Error(
-          `Tồn kho lô ${line.batchNumber} của thuốc "${line.medicineName}" vừa thay đổi. Vui lòng thử lại.`
-        );
+      // 4. Trừ tồn kho từng lô (atomic guard) + gom tạo SaleItem & StockTransaction bằng createMany
+      for (const line of plannedLines) {
+        const updatedBatch = await tx.medicineBatch.updateMany({
+          where: {
+            id: line.batchId,
+            remainingQty: { gte: line.quantity },
+          },
+          data: {
+            remainingQty: { decrement: line.quantity },
+          },
+        });
+
+        if (updatedBatch.count === 0) {
+          throw new AppError(
+            `Tồn kho lô ${line.batchNumber} của thuốc "${line.medicineName}" vừa thay đổi. Vui lòng thử lại.`,
+            409
+          );
+        }
       }
 
-      const saleItem = await tx.saleItem.create({
-        data: {
+      const createdSaleItems = await tx.saleItem.createManyAndReturn({
+        data: plannedLines.map((line) => ({
           invoiceId: invoice.id,
           medicineId: line.medicineId,
           batchId: line.batchId,
@@ -165,22 +175,12 @@ export async function createSaleInvoice(
           unitPrice: line.unitPrice,
           unitCost: line.unitCost,
           subtotal: BigInt(line.subtotal),
-        },
+        })),
+        select: { id: true },
       });
 
-      // Tính balanceAfter thực tế từ DB sau khi đã trừ lô bên trong cùng transaction đã khóa
-      const validStockAgg = await tx.medicineBatch.aggregate({
-        where: {
-          medicineId: line.medicineId,
-          remainingQty: { gt: 0 },
-          expiryDate: { gte: todayExpiry },
-        },
-        _sum: { remainingQty: true },
-      });
-      const balanceAfter = validStockAgg._sum.remainingQty ?? 0;
-
-      await tx.stockTransaction.create({
-        data: {
+      await tx.stockTransaction.createMany({
+        data: plannedLines.map((line) => ({
           type: "EXPORT",
           referenceCode: invoice.code,
           medicineId: line.medicineId,
@@ -188,38 +188,39 @@ export async function createSaleInvoice(
           quantityChange: -line.quantity,
           unitPrice: line.unitPrice,
           totalAmount: BigInt(line.subtotal),
-          balanceAfter,
+          balanceAfter: line.balanceAfter,
           note: `Bán lẻ - ${invoice.customerName}`,
           createdById: createdById ?? null,
           createdAt: now,
-        },
+        })),
       });
 
-      createdItems.push({
-        id: saleItem.id,
-        medicineId: line.medicineId,
-        medicineCode: line.medicineCode,
-        medicineName: line.medicineName,
-        medicineUnit: line.medicineUnit,
-        batchNumber: line.batchNumber,
-        expiryDate: line.expiryDate.toISOString(),
-        quantity: line.quantity,
-        unitPrice: line.unitPrice,
-        unitCost: line.unitCost,
-        subtotal: line.subtotal,
-      });
-    }
+      const createdItems: SaleInvoiceDTO["items"] = plannedLines.map(
+        (line, idx) => ({
+          id: createdSaleItems[idx].id,
+          medicineId: line.medicineId,
+          medicineCode: line.medicineCode,
+          medicineName: line.medicineName,
+          medicineUnit: line.medicineUnit,
+          batchNumber: line.batchNumber,
+          expiryDate: line.expiryDate.toISOString(),
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+          unitCost: line.unitCost,
+          subtotal: line.subtotal,
+        })
+      );
 
-    return {
-      id: invoice.id,
-      code: invoice.code,
-      customerName: invoice.customerName,
-      saleDate: invoice.saleDate.toISOString(),
-      totalAmount: Number(invoice.totalAmount),
-      note: invoice.note,
-      createdByName: invoice.createdBy?.fullName ?? null,
-      items: createdItems,
-    };
+      return {
+        id: invoice.id,
+        code: invoice.code,
+        customerName: invoice.customerName,
+        saleDate: invoice.saleDate.toISOString(),
+        totalAmount: Number(invoice.totalAmount),
+        note: invoice.note,
+        createdByName: invoice.createdBy?.fullName ?? null,
+        items: createdItems,
+      };
     },
     { timeout: 15000, maxWait: 5000 }
   );

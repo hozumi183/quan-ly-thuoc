@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError, parseJsonBody } from "@/lib/api-error";
 import { changePasswordSchema } from "@/lib/validations/auth";
 
 export async function POST(request: NextRequest) {
@@ -9,15 +10,7 @@ export async function POST(request: NextRequest) {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    let body: unknown;
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json(
-        { error: "Dữ liệu yêu cầu không hợp lệ." },
-        { status: 400 }
-      );
-    }
+    const body = await parseJsonBody(request);
 
     const parsed = changePasswordSchema.safeParse(body);
     if (!parsed.success) {
@@ -71,10 +64,6 @@ export async function POST(request: NextRequest) {
       message: "Đã đổi mật khẩu thành công.",
     });
   } catch (error) {
-    console.error("POST /api/auth/change-password error:", error);
-    return NextResponse.json(
-      { error: "Không thể đổi mật khẩu lúc này." },
-      { status: 500 }
-    );
+    return handleApiError(error, "POST /api/auth/change-password");
   }
 }

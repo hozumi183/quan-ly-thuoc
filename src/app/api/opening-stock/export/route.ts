@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 import {
   getOpeningStockReport,
   type OpeningStockExpiryFilter,
@@ -10,6 +11,7 @@ import {
   buildColumnWidths,
   formatVnDate,
   formatVnDateTime,
+  sanitizeSpreadsheetString,
 } from "@/lib/excel-format";
 import { formatDateKeyVn } from "@/lib/date-vn";
 
@@ -49,17 +51,17 @@ export async function GET(request: NextRequest) {
 
     const dataRows: (string | number)[][] = rows.map((r) => [
       formatVnDateTime(r.importDate),
-      r.receiptCode,
-      r.medicineCode,
-      r.medicineName,
-      r.unit,
-      r.batchNumber,
+      sanitizeSpreadsheetString(r.receiptCode),
+      sanitizeSpreadsheetString(r.medicineCode),
+      sanitizeSpreadsheetString(r.medicineName),
+      sanitizeSpreadsheetString(r.unit),
+      sanitizeSpreadsheetString(r.batchNumber),
       formatVnDate(r.expiryDate),
       r.quantity,
       r.unitPrice,
       r.subtotal,
       r.currentRemainingQty,
-      r.note ?? "",
+      sanitizeSpreadsheetString(r.note),
     ]);
 
     const totalRow: (string | number)[] = [
@@ -98,13 +100,11 @@ export async function GET(request: NextRequest) {
         "Content-Type":
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": `attachment; filename="bao-cao-ton-dau-ky-${stamp}.xlsx"`,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (error) {
-    console.error("GET /api/opening-stock/export error:", error);
-    return NextResponse.json(
-      { error: "Không thể xuất báo cáo tồn đầu kỳ" },
-      { status: 500 }
-    );
+    return handleApiError(error, "GET /api/opening-stock/export");
   }
 }

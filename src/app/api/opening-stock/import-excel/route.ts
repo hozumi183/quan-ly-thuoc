@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 import { prisma } from "@/lib/prisma";
 import { nextMedicineCode } from "@/lib/code-counter";
 import { createImportReceiptTx } from "@/lib/services/import-service";
@@ -483,11 +484,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("POST /api/opening-stock/import-excel error:", error);
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Không thể xử lý file Excel tồn đầu kỳ.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return handleApiError(error, "POST /api/opening-stock/import-excel");
   }
 }
