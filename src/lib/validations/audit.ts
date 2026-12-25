@@ -74,6 +74,7 @@ export interface InventoryAuditDTO {
   totalItems: number;
   totalDifferenceQty: number;
   totalDifferenceValue: number;
+  createdByName?: string | null;
   createdAt: string;
   items: InventoryAuditItemDTO[];
 }

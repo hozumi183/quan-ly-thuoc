@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   Pill,
@@ -10,15 +10,30 @@ import {
   ClipboardCheck,
   ShoppingCart,
   History,
+  Users,
   Menu,
   X,
   Cross,
+  KeyRound,
+  LogOut,
+  ShieldCheck,
+  User as UserIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatFullDateVn } from "@/lib/date-vn";
+import { ROLE_LABELS, type AuthUserDTO } from "@/lib/validations/auth";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { ChangePasswordDialog } from "@/components/auth/change-password-dialog";
 
-const NAV_ITEMS = [
+interface NavItem {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  adminOnly?: boolean;
+}
+
+const NAV_ITEMS: NavItem[] = [
   {
     href: "/",
     label: "Tổng quan",
@@ -38,6 +53,7 @@ const NAV_ITEMS = [
     href: "/opening-stock",
     label: "Kiểm kê / Tồn đầu kỳ",
     icon: ClipboardCheck,
+    adminOnly: true,
   },
   {
     href: "/pos",
@@ -49,18 +65,54 @@ const NAV_ITEMS = [
     label: "Lịch sử giao dịch",
     icon: History,
   },
+  {
+    href: "/users",
+    label: "Quản lý tài khoản",
+    icon: Users,
+    adminOnly: true,
+  },
 ];
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  user,
+  children,
+}: {
+  user: AuthUserDTO | null;
+  children: React.ReactNode;
+}) {
   const pathname = usePathname();
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  // Trang đăng nhập hoặc khi chưa có phiên -> hiển thị gọn không có Sidebar/Header
+  if (pathname === "/login" || !user) {
+    return <>{children}</>;
+  }
+
+  const isAdmin = user.role === "ADMIN";
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => !item.adminOnly || isAdmin
+  );
 
   const currentNav =
-    NAV_ITEMS.find((item) =>
+    visibleNavItems.find((item) =>
       item.href === "/" ? pathname === "/" : pathname.startsWith(item.href)
-    ) ?? NAV_ITEMS[0];
+    ) ?? visibleNavItems[0];
 
   const todayFormatted = formatFullDateVn();
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      setLoggingOut(false);
+      router.replace("/login");
+      router.refresh();
+    }
+  }
 
   return (
     <div className="min-h-screen flex bg-background text-foreground print:block print:min-h-0 print:bg-white">
@@ -111,7 +163,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Navigation */}
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active =
               item.href === "/"
@@ -136,6 +188,56 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
+
+        {/* User info & actions */}
+        <div className="border-t border-border p-3 space-y-2.5 bg-muted/20">
+          <div className="flex items-start justify-between gap-2 px-1">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold truncate">{user.fullName}</p>
+              <p className="text-[11px] font-mono text-muted-foreground truncate">
+                @{user.username}
+              </p>
+            </div>
+            <Badge
+              variant={isAdmin ? "default" : "secondary"}
+              className="text-[10px] px-1.5 py-0.5 shrink-0 gap-1"
+            >
+              {isAdmin ? (
+                <ShieldCheck className="h-3 w-3" />
+              ) : (
+                <UserIcon className="h-3 w-3" />
+              )}
+              {ROLE_LABELS[user.role]}
+            </Badge>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="text-xs h-8 px-2"
+              onClick={() => {
+                setMobileOpen(false);
+                setChangePasswordOpen(true);
+              }}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              Đổi MK
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-xs h-8 px-2 text-red-600 hover:text-red-700 hover:bg-red-50"
+              disabled={loggingOut}
+              onClick={() => void handleLogout()}
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              {loggingOut ? "..." : "Đăng xuất"}
+            </Button>
+          </div>
+        </div>
       </aside>
 
       {/* Main Content */}
@@ -162,7 +264,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 shrink-0">
             <span
               suppressHydrationWarning
-              className="hidden md:inline-block text-xs text-muted-foreground mr-2 capitalize"
+              className="hidden md:inline-block text-xs text-muted-foreground mr-1 capitalize"
             >
               {todayFormatted}
             </span>
@@ -186,6 +288,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
+
+      {/* Modal Đổi mật khẩu */}
+      <ChangePasswordDialog
+        open={changePasswordOpen}
+        onOpenChange={setChangePasswordOpen}
+      />
     </div>
   );
 }

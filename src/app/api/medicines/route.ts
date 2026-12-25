@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { medicineSchema } from "@/lib/validations/medicine";
 import { getMedicinesWithStock } from "@/lib/services/medicine-service";
 
 export async function GET(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN", "STAFF"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const q = searchParams.get("q") ?? undefined;
@@ -21,6 +25,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await request.json();
     const parsed = medicineSchema.safeParse(body);

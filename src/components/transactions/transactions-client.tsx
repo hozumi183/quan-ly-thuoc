@@ -35,6 +35,7 @@ interface TransactionsClientProps {
   initialTransactions: StockTransactionDTO[];
   initialSummary: TransactionSummaryDTO;
   initialPagination: TransactionPaginationDTO;
+  isAdmin: boolean;
 }
 
 type TypeFilter =
@@ -48,6 +49,7 @@ export function TransactionsClient({
   initialTransactions,
   initialSummary,
   initialPagination,
+  isAdmin,
 }: TransactionsClientProps) {
   const [transactions, setTransactions] =
     useState<StockTransactionDTO[]>(initialTransactions);
@@ -222,38 +224,40 @@ export function TransactionsClient({
               })}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => handleExportCsv("import")}
-                disabled={loading}
-              >
-                <Download className="h-4 w-4" />
-                CSV Nhập
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => handleExportCsv("export")}
-                disabled={loading}
-              >
-                <Download className="h-4 w-4" />
-                CSV Xuất
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={handleExportExcel}
-                disabled={loading}
-              >
-                <FileSpreadsheet className="h-4 w-4" />
-                Excel (.xlsx)
-              </Button>
-            </div>
+            {isAdmin && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleExportCsv("import")}
+                  disabled={loading}
+                >
+                  <Download className="h-4 w-4" />
+                  CSV Nhập
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleExportCsv("export")}
+                  disabled={loading}
+                >
+                  <Download className="h-4 w-4" />
+                  CSV Xuất
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleExportExcel}
+                  disabled={loading}
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  Excel (.xlsx)
+                </Button>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>

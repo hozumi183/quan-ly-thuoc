@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAuth } from "@/lib/auth";
 import {
   createImportReceiptSchema,
   RECEIPT_TYPES,
@@ -10,6 +11,9 @@ import {
 } from "@/lib/services/import-service";
 
 export async function GET(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN", "STAFF"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const rawTypes = searchParams.get("types");
@@ -21,6 +25,16 @@ export async function GET(request: NextRequest) {
             (RECEIPT_TYPES as readonly string[]).includes(t)
           )
       : undefined;
+
+    if (
+      validTypes?.includes("OPENING_STOCK") &&
+      auth.session.role !== "ADMIN"
+    ) {
+      return NextResponse.json(
+        { error: "Bạn không có quyền truy cập dữ liệu tồn đầu kỳ." },
+        { status: 403 }
+      );
+    }
 
     const data = await getImportPageData(
       validTypes && validTypes.length > 0 ? { types: validTypes } : undefined
@@ -36,6 +50,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN", "STAFF"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await request.json();
     const parsed = createImportReceiptSchema.safeParse(body);
@@ -51,7 +68,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const receipt = await createImportReceipt(parsed.data);
+    if (
+      parsed.data.type === "OPENING_STOCK" &&
+      auth.session.role !== "ADMIN"
+    ) {
+      return NextResponse.json(
+        { error: "Chỉ Chủ nhà thuốc (ADMIN) mới có quyền nhập tồn đầu kỳ." },
+        { status: 403 }
+      );
+    }
+
+    const receipt = await createImportReceipt(
+      parsed.data,
+      auth.session.userId
+    );
     return NextResponse.json({ receipt }, { status: 201 });
   } catch (error) {
     console.error("POST /api/imports error:", error);

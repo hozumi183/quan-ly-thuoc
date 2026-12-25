@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAuth } from "@/lib/auth";
 import { FefoInsufficientStockError } from "@/lib/fefo";
 import { createSaleInvoiceSchema } from "@/lib/validations/sale";
 import {
@@ -7,6 +8,9 @@ import {
 } from "@/lib/services/sale-service";
 
 export async function GET() {
+  const auth = await requireAuth(["ADMIN", "STAFF"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const data = await getPosPageData();
     return NextResponse.json(data);
@@ -20,6 +24,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN", "STAFF"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await request.json();
     const parsed = createSaleInvoiceSchema.safeParse(body);
@@ -35,7 +42,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const invoice = await createSaleInvoice(parsed.data);
+    const invoice = await createSaleInvoice(parsed.data, auth.session.userId);
     return NextResponse.json({ invoice }, { status: 201 });
   } catch (error) {
     if (error instanceof FefoInsufficientStockError) {

@@ -786,6 +786,9 @@ export function AuditClient({
             Thời gian:{" "}
             {viewingAudit ? formatDateTime(viewingAudit.auditDate) : ""} •{" "}
             {viewingAudit?.totalItems ?? 0} lô điều chỉnh
+            {viewingAudit?.createdByName
+              ? ` • Người lập: ${viewingAudit.createdByName}`
+              : ""}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">

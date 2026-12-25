@@ -102,10 +102,12 @@ model ImportReceipt {
   updatedAt    DateTime     @updatedAt
 
   supplier     Supplier?    @relation(fields: [supplierId], references: [id])
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
   items        ImportItem[]
 
   @@index([importDate])
   @@index([type, importDate])
+  @@index([createdById])
 }
 
 /// 5. Chi tiết phiếu nhập kho
@@ -137,9 +139,11 @@ model SaleInvoice {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
+  createdBy    User?      @relation(fields: [createdById], references: [id], onDelete: SetNull)
   items        SaleItem[]
 
   @@index([saleDate])
+  @@index([createdById])
 }
 
 /// 7. Chi tiết hóa đơn bán (truy vết chính xác từng lô đã xuất theo FEFO)
@@ -174,10 +178,12 @@ model StockTransaction {
 
   medicine       Medicine      @relation(fields: [medicineId], references: [id])
   batch          MedicineBatch @relation(fields: [batchId], references: [id])
+  createdBy      User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
   @@index([type, createdAt])
   @@index([medicineId, createdAt])
+  @@index([createdById])
 }
 
 /// 9. Phiên kiểm kê thực tế & cân bằng kho (AUDIT)
@@ -193,9 +199,11 @@ model InventoryAudit {
   createdAt            DateTime             @default(now())
   updatedAt            DateTime             @updatedAt
 
+  createdBy            User?                @relation(fields: [createdById], references: [id], onDelete: SetNull)
   items                InventoryAuditItem[]
 
   @@index([auditDate])
+  @@index([createdById])
 }
 
 /// 10. Chi tiết từng lô thuốc được điều chỉnh trong phiên kiểm kê
@@ -229,4 +237,28 @@ model CodeCounter {
   seq     Int    @default(0)
 
   @@id([prefix, dateKey])
+}
+
+/// 12. Phân quyền & Tài khoản người dùng
+enum Role {
+  ADMIN
+  STAFF
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  fullName     String
+  role         Role     @default(STAFF)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  importReceipts    ImportReceipt[]
+  saleInvoices      SaleInvoice[]
+  stockTransactions StockTransaction[]
+  inventoryAudits   InventoryAudit[]
+
+  @@index([role])
+  @@index([isActive])
 }

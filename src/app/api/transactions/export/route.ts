@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
+import { requireAuth } from "@/lib/auth";
 import {
   getTransactionsForExport,
   TRANSACTION_TYPE_LABELS,
@@ -277,6 +278,9 @@ function buildExcelSheet(
 }
 
 export async function GET(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const format = (searchParams.get("format") ?? "csv").toLowerCase();

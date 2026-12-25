@@ -598,6 +598,9 @@ export function ImportsClient({
           <DialogDescription>
             Nhà cung cấp: {viewingReceipt?.supplierName} • Ngày nhập:{" "}
             {viewingReceipt ? formatDate(viewingReceipt.importDate) : ""}
+            {viewingReceipt?.createdByName
+              ? ` • Người lập: ${viewingReceipt.createdByName}`
+              : ""}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">

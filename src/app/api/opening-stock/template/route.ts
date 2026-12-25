@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
+import { requireAuth } from "@/lib/auth";
 
 export async function GET() {
+  const auth = await requireAuth(["ADMIN"]);
+  if (auth.errorResponse) return auth.errorResponse;
   const headers = [
     "Mã thuốc",
     "Tên thuốc",

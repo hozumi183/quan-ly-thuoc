@@ -35,7 +35,8 @@ function toImportReceiptType(raw: string): ImportReceiptType {
 
 export async function createImportReceiptTx(
   tx: Prisma.TransactionClient,
-  input: CreateImportReceiptInput
+  input: CreateImportReceiptInput,
+  createdById?: string | null
 ) {
   const todayExpiry = getTodayDateOnlyUtc();
   const receiptType: CreatableReceiptType = input.type ?? "IMPORT";
@@ -104,6 +105,7 @@ export async function createImportReceiptTx(
       importDate,
       totalAmount: BigInt(totalAmount),
       note: input.note?.trim() || null,
+      createdById: createdById ?? null,
     },
   });
 
@@ -176,6 +178,7 @@ export async function createImportReceiptTx(
         totalAmount: BigInt(subtotal),
         balanceAfter,
         note: defaultTxNote,
+        createdById: createdById ?? null,
         createdAt: importDate,
       },
     });
@@ -187,11 +190,17 @@ export async function createImportReceiptTx(
   };
 }
 
-export async function createImportReceipt(input: CreateImportReceiptInput) {
-  return prisma.$transaction((tx) => createImportReceiptTx(tx, input), {
-    timeout: 30000,
-    maxWait: 10000,
-  });
+export async function createImportReceipt(
+  input: CreateImportReceiptInput,
+  createdById?: string | null
+) {
+  return prisma.$transaction(
+    (tx) => createImportReceiptTx(tx, input, createdById),
+    {
+      timeout: 30000,
+      maxWait: 10000,
+    }
+  );
 }
 
 export async function getImportPageData(options?: {
@@ -210,6 +219,7 @@ export async function getImportPageData(options?: {
       orderBy: [{ importDate: "desc" }, { createdAt: "desc" }],
       take: 60,
       include: {
+        createdBy: { select: { fullName: true } },
         items: {
           include: {
             medicine: {
@@ -246,6 +256,7 @@ export async function getImportPageData(options?: {
     importDate: r.importDate.toISOString(),
     totalAmount: Number(r.totalAmount),
     note: r.note,
+    createdByName: r.createdBy?.fullName ?? null,
     createdAt: r.createdAt.toISOString(),
     items: r.items.map((item) => ({
       id: item.id,

@@ -1,9 +1,11 @@
+import { requirePageUser } from "@/lib/auth";
 import { getFilteredTransactions } from "@/lib/services/transaction-service";
 import { TransactionsClient } from "@/components/transactions/transactions-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function TransactionsPage() {
+  const user = await requirePageUser();
   const { transactions, summary, pagination } = await getFilteredTransactions();
 
   return (
@@ -11,6 +13,7 @@ export default async function TransactionsPage() {
       initialTransactions={transactions}
       initialSummary={summary}
       initialPagination={pagination}
+      isAdmin={user.role === "ADMIN"}
     />
   );
 }

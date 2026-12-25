@@ -775,6 +775,12 @@ export function PosClient({
               <span>Khách hàng:</span>
               <span className="font-medium">{viewingInvoice.customerName}</span>
             </div>
+            {viewingInvoice.createdByName && (
+              <div className="flex justify-between gap-2">
+                <span>Người lập:</span>
+                <span>{viewingInvoice.createdByName}</span>
+              </div>
+            )}
             {viewingInvoice.note && (
               <div className="flex justify-between gap-2">
                 <span>Ghi chú:</span>
@@ -845,6 +851,9 @@ export function PosClient({
           <DialogDescription>
             Khách hàng: {viewingInvoice?.customerName} • Thời gian:{" "}
             {viewingInvoice ? formatDateTime(viewingInvoice.saleDate) : ""}
+            {viewingInvoice?.createdByName
+              ? ` • Người lập: ${viewingInvoice.createdByName}`
+              : ""}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">

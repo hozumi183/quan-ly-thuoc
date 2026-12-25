@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { z } from "zod";
+import { requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { nextMedicineCode } from "@/lib/code-counter";
 import { createImportReceiptTx } from "@/lib/services/import-service";
@@ -101,6 +102,9 @@ class ExcelRowValidationError extends Error {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const formData = await request.formData();
     const file = formData.get("file");
@@ -412,13 +416,17 @@ export async function POST(request: NextRequest) {
           });
         }
 
-        const receipt = await createImportReceiptTx(tx, {
-          type: "OPENING_STOCK",
-          supplierName: "Tồn kho đầu kỳ",
-          importDate,
-          note,
-          items: itemsToImport,
-        });
+        const receipt = await createImportReceiptTx(
+          tx,
+          {
+            type: "OPENING_STOCK",
+            supplierName: "Tồn kho đầu kỳ",
+            importDate,
+            note,
+            items: itemsToImport,
+          },
+          auth.session.userId
+        );
 
         const restoredCodes = Array.from(restoredCodesSet);
         return {

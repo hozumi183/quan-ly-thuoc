@@ -14,7 +14,8 @@ import type {
 } from "@/lib/validations/sale";
 
 export async function createSaleInvoice(
-  input: CreateSaleInvoiceInput
+  input: CreateSaleInvoiceInput,
+  createdById?: string | null
 ): Promise<SaleInvoiceDTO> {
   const now = new Date();
   const todayExpiry = getTodayDateOnlyUtc(now);
@@ -109,6 +110,10 @@ export async function createSaleInvoice(
         saleDate: now,
         totalAmount: BigInt(totalAmount),
         note: input.note?.trim() || null,
+        createdById: createdById ?? null,
+      },
+      include: {
+        createdBy: { select: { fullName: true } },
       },
     });
 
@@ -155,6 +160,7 @@ export async function createSaleInvoice(
           totalAmount: BigInt(line.subtotal),
           balanceAfter: line.balanceAfter,
           note: `Bán lẻ - ${invoice.customerName}`,
+          createdById: createdById ?? null,
           createdAt: now,
         },
       });
@@ -180,6 +186,7 @@ export async function createSaleInvoice(
       saleDate: invoice.saleDate.toISOString(),
       totalAmount: Number(invoice.totalAmount),
       note: invoice.note,
+      createdByName: invoice.createdBy?.fullName ?? null,
       items: createdItems,
     };
   });
@@ -206,6 +213,7 @@ export async function getPosPageData(): Promise<{
       orderBy: [{ saleDate: "desc" }, { createdAt: "desc" }],
       take: 30,
       include: {
+        createdBy: { select: { fullName: true } },
         items: {
           include: {
             medicine: { select: { code: true, name: true, unit: true } },
@@ -258,6 +266,7 @@ export async function getPosPageData(): Promise<{
     saleDate: inv.saleDate.toISOString(),
     totalAmount: Number(inv.totalAmount),
     note: inv.note,
+    createdByName: inv.createdBy?.fullName ?? null,
     items: inv.items.map((item) => ({
       id: item.id,
       medicineId: item.medicineId,

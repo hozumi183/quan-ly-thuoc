@@ -41,6 +41,7 @@ import { MedicineBatchesDialog } from "@/components/medicines/medicine-batches-d
 interface MedicinesClientProps {
   initialMedicines: MedicineWithStockDTO[];
   initialSuggestedCode: string;
+  isAdmin: boolean;
 }
 
 type StatusFilter = "all" | StockStatus;
@@ -48,6 +49,7 @@ type StatusFilter = "all" | StockStatus;
 export function MedicinesClient({
   initialMedicines,
   initialSuggestedCode,
+  isAdmin,
 }: MedicinesClientProps) {
   const [medicines, setMedicines] =
     useState<MedicineWithStockDTO[]>(initialMedicines);
@@ -211,10 +213,12 @@ export function MedicinesClient({
               />
             </div>
 
-            <Button onClick={openCreateDialog}>
-              <Plus className="h-4 w-4" />
-              Thêm thuốc mới
-            </Button>
+            {isAdmin && (
+              <Button onClick={openCreateDialog}>
+                <Plus className="h-4 w-4" />
+                Thêm thuốc mới
+              </Button>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -365,24 +369,28 @@ export function MedicinesClient({
                           <Layers className="h-4 w-4" />
                           <span className="hidden xl:inline">Lô</span>
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8"
-                          onClick={() => openEditDialog(med)}
-                          title="Chỉnh sửa thuốc"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
-                          onClick={() => setDeletingMedicine(med)}
-                          title="Xóa thuốc"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
+                        {isAdmin && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => openEditDialog(med)}
+                              title="Chỉnh sửa thuốc"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
+                              onClick={() => setDeletingMedicine(med)}
+                              title="Xóa thuốc"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>

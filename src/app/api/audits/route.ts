@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAuth } from "@/lib/auth";
 import { createAuditSchema } from "@/lib/validations/audit";
 import {
   createInventoryAudit,
@@ -6,6 +7,9 @@ import {
 } from "@/lib/services/audit-service";
 
 export async function GET() {
+  const auth = await requireAuth(["ADMIN"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const data = await getAuditPageData();
     return NextResponse.json(data);
@@ -19,6 +23,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await request.json();
     const parsed = createAuditSchema.safeParse(body);
@@ -34,7 +41,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const audit = await createInventoryAudit(parsed.data);
+    const audit = await createInventoryAudit(
+      parsed.data,
+      auth.session.userId
+    );
     return NextResponse.json({ audit }, { status: 201 });
   } catch (error) {
     console.error("POST /api/audits error:", error);

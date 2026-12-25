@@ -66,5 +66,6 @@ export interface SaleInvoiceDTO {
   saleDate: string;
   totalAmount: number;
   note: string | null;
+  createdByName?: string | null;
   items: SaleInvoiceItemDTO[];
 }

@@ -36,6 +36,7 @@ export async function getAuditPageData(): Promise<{
       orderBy: [{ auditDate: "desc" }, { createdAt: "desc" }],
       take: 30,
       include: {
+        createdBy: { select: { fullName: true } },
         items: {
           include: {
             medicine: {
@@ -73,6 +74,7 @@ export async function getAuditPageData(): Promise<{
     totalItems: a.totalItems,
     totalDifferenceQty: a.totalDifferenceQty,
     totalDifferenceValue: Number(a.totalDifferenceValue),
+    createdByName: a.createdBy?.fullName ?? null,
     createdAt: a.createdAt.toISOString(),
     items: a.items.map((item) => ({
       id: item.id,
@@ -96,7 +98,8 @@ export async function getAuditPageData(): Promise<{
 }
 
 export async function createInventoryAudit(
-  input: CreateAuditInput
+  input: CreateAuditInput,
+  createdById?: string | null
 ): Promise<InventoryAuditDTO> {
   const todayExpiry = getTodayDateOnlyUtc();
   const auditTime = resolveImportDateTime(input.auditDate);
@@ -191,6 +194,10 @@ export async function createInventoryAudit(
           totalItems: adjustments.length,
           totalDifferenceQty,
           totalDifferenceValue: BigInt(totalDifferenceValue),
+          createdById: createdById ?? null,
+        },
+        include: {
+          createdBy: { select: { fullName: true } },
         },
       });
 
@@ -254,6 +261,7 @@ export async function createInventoryAudit(
               adj.reason ||
               input.note?.trim() ||
               "Cân bằng kho sau kiểm kê",
+            createdById: createdById ?? null,
             createdAt: auditTime,
           },
         });
@@ -284,6 +292,7 @@ export async function createInventoryAudit(
         totalItems: audit.totalItems,
         totalDifferenceQty: audit.totalDifferenceQty,
         totalDifferenceValue: Number(audit.totalDifferenceValue),
+        createdByName: audit.createdBy?.fullName ?? null,
         createdAt: audit.createdAt.toISOString(),
         items: createdItems,
       };

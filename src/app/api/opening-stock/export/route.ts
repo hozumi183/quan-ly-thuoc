@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
+import { requireAuth } from "@/lib/auth";
 import {
   getOpeningStockReport,
   type OpeningStockExpiryFilter,
@@ -17,6 +18,9 @@ function getFileDateStamp(): string {
 }
 
 export async function GET(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const q = searchParams.get("q") ?? undefined;

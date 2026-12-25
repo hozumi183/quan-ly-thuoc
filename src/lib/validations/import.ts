@@ -94,6 +94,7 @@ export interface ImportReceiptDTO {
   importDate: string;
   totalAmount: number;
   note: string | null;
+  createdByName?: string | null;
   createdAt: string;
   items: ImportReceiptItemDTO[];
 }

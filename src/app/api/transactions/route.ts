@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAuth } from "@/lib/auth";
 import { getFilteredTransactions } from "@/lib/services/transaction-service";
 
 export async function GET(request: NextRequest) {
+  const auth = await requireAuth(["ADMIN", "STAFF"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const rawPage = Number.parseInt(searchParams.get("page") ?? "", 10);
