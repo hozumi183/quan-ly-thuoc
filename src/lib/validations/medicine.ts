@@ -75,6 +75,8 @@ export interface MedicineWithStockDTO {
   importPrice: number;
   sellPrice: number;
   minStock: number;
+  isActive: boolean;
+  hasActivity: boolean;
   validStock: number;
   expiredStock: number;
   nearestExpiryDate: string | null;

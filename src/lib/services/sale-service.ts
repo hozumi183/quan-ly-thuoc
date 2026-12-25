@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { allocateFefoBatches } from "@/lib/fefo";
 import { nextDailyDocumentCode } from "@/lib/code-counter";
@@ -30,77 +31,94 @@ export async function createSaleInvoice(
     );
   }
 
-  return prisma.$transaction(async (tx) => {
-    // 1. Sinh mã hóa đơn nguyên tử trong ngày (HD-YYYYMMDD-XXXX)
-    const invoiceCode = await nextDailyDocumentCode(tx, "HD", dateKey);
+  return prisma.$transaction(
+    async (tx) => {
+      // 1. Sinh mã hóa đơn nguyên tử trong ngày (HD-YYYYMMDD-XXXX)
+      const invoiceCode = await nextDailyDocumentCode(tx, "HD", dateKey);
 
-    // 2. Kiểm tra tồn kho khả dụng & tính phân bổ FEFO cho từng thuốc
-    const plannedLines: {
-      medicineId: string;
-      medicineCode: string;
-      medicineName: string;
-      medicineUnit: string;
-      unitPrice: number;
-      batchId: string;
-      batchNumber: string;
-      expiryDate: Date;
-      quantity: number;
-      subtotal: number;
-      balanceAfter: number;
-    }[] = [];
+      // 1b. Khóa các lô khả dụng theo thứ tự id ASC (FOR UPDATE) chống race condition & lệch balanceAfter
+      const sortedMedicineIds = Array.from(qtyByMedicine.keys()).sort();
+      if (sortedMedicineIds.length > 0) {
+        await tx.$queryRaw`
+          SELECT "id"
+          FROM "MedicineBatch"
+          WHERE "medicineId" IN (${Prisma.join(sortedMedicineIds)})
+            AND "remainingQty" > 0
+            AND "expiryDate" >= ${todayExpiry}
+          ORDER BY "id" ASC
+          FOR UPDATE
+        `;
+      }
 
-    let totalAmount = 0;
+      // 2. Kiểm tra tồn kho khả dụng & tính phân bổ FEFO cho từng thuốc
+      const plannedLines: {
+        medicineId: string;
+        medicineCode: string;
+        medicineName: string;
+        medicineUnit: string;
+        unitPrice: number;
+        unitCost: number;
+        batchId: string;
+        batchNumber: string;
+        expiryDate: Date;
+        quantity: number;
+        subtotal: number;
+      }[] = [];
 
-    for (const [medicineId, requestedQty] of qtyByMedicine.entries()) {
-      const medicine = await tx.medicine.findFirst({
-        where: { id: medicineId, isActive: true },
-        include: {
-          batches: {
-            where: {
-              remainingQty: { gt: 0 },
-              expiryDate: { gte: todayExpiry },
+      let totalAmount = 0;
+
+      for (const medicineId of sortedMedicineIds) {
+        const requestedQty = qtyByMedicine.get(medicineId)!;
+        const medicine = await tx.medicine.findFirst({
+          where: { id: medicineId, isActive: true },
+          include: {
+            batches: {
+              where: {
+                remainingQty: { gt: 0 },
+                expiryDate: { gte: todayExpiry },
+              },
+              orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
             },
-            orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
           },
-        },
-      });
-
-      if (!medicine) {
-        throw new Error(
-          "Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh."
-        );
-      }
-
-      const { allocations, totalAvailable } = allocateFefoBatches(
-        medicine.batches,
-        requestedQty,
-        todayExpiry,
-        medicine.name,
-        medicine.unit
-      );
-
-      let runningBalance = totalAvailable;
-
-      for (const alloc of allocations) {
-        const subtotal = alloc.quantity * medicine.sellPrice;
-        totalAmount += subtotal;
-        runningBalance -= alloc.quantity;
-
-        plannedLines.push({
-          medicineId: medicine.id,
-          medicineCode: medicine.code,
-          medicineName: medicine.name,
-          medicineUnit: medicine.unit,
-          unitPrice: medicine.sellPrice,
-          batchId: alloc.batchId,
-          batchNumber: alloc.batchNumber,
-          expiryDate: alloc.expiryDate,
-          quantity: alloc.quantity,
-          subtotal,
-          balanceAfter: runningBalance,
         });
+
+        if (!medicine) {
+          throw new Error(
+            "Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh."
+          );
+        }
+
+        const batchCostMap = new Map(
+          medicine.batches.map((b) => [b.id, b.importPrice])
+        );
+
+        const { allocations } = allocateFefoBatches(
+          medicine.batches,
+          requestedQty,
+          todayExpiry,
+          medicine.name,
+          medicine.unit
+        );
+
+        for (const alloc of allocations) {
+          const subtotal = alloc.quantity * medicine.sellPrice;
+          totalAmount += subtotal;
+
+          plannedLines.push({
+            medicineId: medicine.id,
+            medicineCode: medicine.code,
+            medicineName: medicine.name,
+            medicineUnit: medicine.unit,
+            unitPrice: medicine.sellPrice,
+            unitCost: batchCostMap.get(alloc.batchId) ?? 0,
+            batchId: alloc.batchId,
+            batchNumber: alloc.batchNumber,
+            expiryDate: alloc.expiryDate,
+            quantity: alloc.quantity,
+            subtotal,
+          });
+        }
       }
-    }
 
     // 3. Tạo Hóa đơn bán lẻ
     const invoice = await tx.saleInvoice.create({
@@ -145,9 +163,21 @@ export async function createSaleInvoice(
           batchId: line.batchId,
           quantity: line.quantity,
           unitPrice: line.unitPrice,
+          unitCost: line.unitCost,
           subtotal: BigInt(line.subtotal),
         },
       });
+
+      // Tính balanceAfter thực tế từ DB sau khi đã trừ lô bên trong cùng transaction đã khóa
+      const validStockAgg = await tx.medicineBatch.aggregate({
+        where: {
+          medicineId: line.medicineId,
+          remainingQty: { gt: 0 },
+          expiryDate: { gte: todayExpiry },
+        },
+        _sum: { remainingQty: true },
+      });
+      const balanceAfter = validStockAgg._sum.remainingQty ?? 0;
 
       await tx.stockTransaction.create({
         data: {
@@ -158,7 +188,7 @@ export async function createSaleInvoice(
           quantityChange: -line.quantity,
           unitPrice: line.unitPrice,
           totalAmount: BigInt(line.subtotal),
-          balanceAfter: line.balanceAfter,
+          balanceAfter,
           note: `Bán lẻ - ${invoice.customerName}`,
           createdById: createdById ?? null,
           createdAt: now,
@@ -175,6 +205,7 @@ export async function createSaleInvoice(
         expiryDate: line.expiryDate.toISOString(),
         quantity: line.quantity,
         unitPrice: line.unitPrice,
+        unitCost: line.unitCost,
         subtotal: line.subtotal,
       });
     }
@@ -189,7 +220,9 @@ export async function createSaleInvoice(
       createdByName: invoice.createdBy?.fullName ?? null,
       items: createdItems,
     };
-  });
+    },
+    { timeout: 15000, maxWait: 5000 }
+  );
 }
 
 export async function getPosPageData(): Promise<{
@@ -277,6 +310,7 @@ export async function getPosPageData(): Promise<{
       expiryDate: item.batch.expiryDate.toISOString(),
       quantity: item.quantity,
       unitPrice: item.unitPrice,
+      unitCost: item.unitCost,
       subtotal: Number(item.subtotal),
     })),
   }));

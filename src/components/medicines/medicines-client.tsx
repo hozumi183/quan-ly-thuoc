@@ -7,6 +7,7 @@ import {
   Layers,
   Pencil,
   Trash2,
+  RotateCcw,
   AlertCircle,
   CheckCircle2,
 } from "lucide-react";
@@ -44,7 +45,7 @@ interface MedicinesClientProps {
   isAdmin: boolean;
 }
 
-type StatusFilter = "all" | StockStatus;
+type StatusFilter = "all" | StockStatus | "inactive";
 
 export function MedicinesClient({
   initialMedicines,
@@ -66,6 +67,8 @@ export function MedicinesClient({
   const [deletingMedicine, setDeletingMedicine] =
     useState<MedicineWithStockDTO | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const [notice, setNotice] = useState<{
     type: "success" | "error";
@@ -75,7 +78,10 @@ export function MedicinesClient({
   async function refreshMedicines() {
     setLoading(true);
     try {
-      const res = await fetch("/api/medicines", { cache: "no-store" });
+      const url = isAdmin
+        ? "/api/medicines?includeInactive=true"
+        : "/api/medicines";
+      const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) throw new Error("Failed");
       const data = await res.json();
       setMedicines(data.medicines);
@@ -91,27 +97,41 @@ export function MedicinesClient({
   }
 
   const counts = useMemo(() => {
+    let activeTotal = 0;
     let inStock = 0;
     let lowStock = 0;
     let outOfStock = 0;
+    let inactive = 0;
+
     for (const m of medicines) {
+      if (!m.isActive) {
+        inactive++;
+        continue;
+      }
+      activeTotal++;
       if (m.stockStatus === "in_stock") inStock++;
       else if (m.stockStatus === "low_stock") lowStock++;
       else outOfStock++;
     }
     return {
-      all: medicines.length,
+      all: activeTotal,
       in_stock: inStock,
       low_stock: lowStock,
       out_of_stock: outOfStock,
+      inactive,
     };
   }, [medicines]);
 
   const filteredMedicines = useMemo(() => {
     const q = search.trim().toLowerCase();
     return medicines.filter((m) => {
-      if (statusFilter !== "all" && m.stockStatus !== statusFilter) {
-        return false;
+      if (statusFilter === "inactive") {
+        if (m.isActive) return false;
+      } else {
+        if (!m.isActive) return false;
+        if (statusFilter !== "all" && m.stockStatus !== statusFilter) {
+          return false;
+        }
       }
       if (!q) return true;
       return (
@@ -135,32 +155,58 @@ export function MedicinesClient({
   async function handleConfirmDelete() {
     if (!deletingMedicine) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
       const res = await fetch(`/api/medicines/${deletingMedicine.id}`, {
         method: "DELETE",
       });
       const data = await res.json();
       if (!res.ok) {
-        setNotice({
-          type: "error",
-          text: data.error ?? "Không thể xóa thuốc.",
-        });
+        setDeleteError(data.error ?? "Không thể xóa thuốc.");
         return;
       }
       const deletedName = deletingMedicine.name;
       setDeletingMedicine(null);
+      setDeleteError(null);
       await refreshMedicines();
       setNotice({
         type: "success",
         text: `Đã ngừng kinh doanh (xóa mềm) thuốc "${deletedName}".`,
       });
     } catch {
-      setNotice({
-        type: "error",
-        text: "Lỗi kết nối khi xóa thuốc.",
-      });
+      setDeleteError("Lỗi kết nối khi xóa thuốc.");
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function handleRestore(med: MedicineWithStockDTO) {
+    setNotice(null);
+    setRestoringId(med.id);
+    try {
+      const res = await fetch(`/api/medicines/${med.id}/restore`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice({
+          type: "error",
+          text: data.error ?? "Không thể khôi phục thuốc.",
+        });
+        return;
+      }
+      await refreshMedicines();
+      setNotice({
+        type: "success",
+        text: `Đã khôi phục kinh doanh thuốc "${med.name}" (${med.code}).`,
+      });
+    } catch {
+      setNotice({
+        type: "error",
+        text: "Lỗi kết nối khi khôi phục thuốc.",
+      });
+    } finally {
+      setRestoringId(null);
     }
   }
 
@@ -169,6 +215,15 @@ export function MedicinesClient({
     { key: "in_stock", label: "Đủ hàng", count: counts.in_stock },
     { key: "low_stock", label: "Sắp hết hàng", count: counts.low_stock },
     { key: "out_of_stock", label: "Hết hàng", count: counts.out_of_stock },
+    ...(isAdmin
+      ? [
+          {
+            key: "inactive" as const,
+            label: "Đã ngừng kinh doanh",
+            count: counts.inactive,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -350,7 +405,9 @@ export function MedicinesClient({
                       )}
                     </TableCell>
                     <TableCell>
-                      {med.stockStatus === "out_of_stock" ? (
+                      {!med.isActive ? (
+                        <Badge variant="secondary">Ngừng kinh doanh</Badge>
+                      ) : med.stockStatus === "out_of_stock" ? (
                         <Badge variant="destructive">Hết hàng</Badge>
                       ) : med.stockStatus === "low_stock" ? (
                         <Badge variant="warning">Sắp hết hàng</Badge>
@@ -369,7 +426,7 @@ export function MedicinesClient({
                           <Layers className="h-4 w-4" />
                           <span className="hidden xl:inline">Lô</span>
                         </Button>
-                        {isAdmin && (
+                        {isAdmin && med.isActive && (
                           <>
                             <Button
                               variant="ghost"
@@ -384,12 +441,29 @@ export function MedicinesClient({
                               variant="ghost"
                               size="icon"
                               className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
-                              onClick={() => setDeletingMedicine(med)}
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeletingMedicine(med);
+                              }}
                               title="Xóa thuốc"
                             >
                               <Trash2 className="h-4 w-4" />
                             </Button>
                           </>
+                        )}
+                        {isAdmin && !med.isActive && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={restoringId === med.id}
+                            onClick={() => void handleRestore(med)}
+                            className="text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            {restoringId === med.id
+                              ? "Đang khôi phục..."
+                              : "Khôi phục"}
+                          </Button>
                         )}
                       </div>
                     </TableCell>
@@ -422,26 +496,47 @@ export function MedicinesClient({
       {/* Modal Xác nhận xóa mềm */}
       <Dialog
         open={Boolean(deletingMedicine)}
-        onOpenChange={(open) => !open && setDeletingMedicine(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeletingMedicine(null);
+            setDeleteError(null);
+          }
+        }}
       >
-        <DialogHeader onClose={() => setDeletingMedicine(null)}>
+        <DialogHeader
+          onClose={() => {
+            setDeletingMedicine(null);
+            setDeleteError(null);
+          }}
+        >
           <DialogTitle>Xác nhận xóa thuốc</DialogTitle>
           <DialogDescription>
             Thao tác này sẽ ẩn thuốc khỏi danh mục kinh doanh (xóa mềm) và vẫn
             bảo toàn toàn bộ lịch sử phiếu nhập/hóa đơn cũ.
           </DialogDescription>
         </DialogHeader>
-        <DialogBody className="text-sm">
-          Bạn có chắc muốn xóa thuốc{" "}
-          <span className="font-semibold">
-            {deletingMedicine?.name} ({deletingMedicine?.code})
-          </span>{" "}
-          không?
+        <DialogBody className="space-y-3 text-sm">
+          {deleteError && (
+            <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{deleteError}</span>
+            </div>
+          )}
+          <p>
+            Bạn có chắc muốn ngừng kinh doanh thuốc{" "}
+            <span className="font-semibold">
+              {deletingMedicine?.name} ({deletingMedicine?.code})
+            </span>{" "}
+            không?
+          </p>
         </DialogBody>
         <DialogFooter>
           <Button
             variant="outline"
-            onClick={() => setDeletingMedicine(null)}
+            onClick={() => {
+              setDeletingMedicine(null);
+              setDeleteError(null);
+            }}
             disabled={deleting}
           >
             Hủy

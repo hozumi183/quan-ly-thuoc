@@ -56,6 +56,7 @@ export interface SaleInvoiceItemDTO {
   expiryDate: string;
   quantity: number;
   unitPrice: number;
+  unitCost: number;
   subtotal: number;
 }
 

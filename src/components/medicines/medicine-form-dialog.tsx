@@ -32,6 +32,7 @@ export function MedicineFormDialog({
   onSaved,
 }: MedicineFormDialogProps) {
   const isEditing = Boolean(editingMedicine);
+  const isUnitLocked = Boolean(editingMedicine?.hasActivity);
 
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -169,24 +170,32 @@ export function MedicineFormDialog({
               value={unit}
               onChange={(e) => setUnit(e.target.value)}
               placeholder="Hộp, Vỉ, Viên..."
+              disabled={isUnitLocked}
               required
             />
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {COMMON_UNITS.map((u) => (
-                <button
-                  key={u}
-                  type="button"
-                  onClick={() => setUnit(u)}
-                  className={`rounded-md border px-2 py-0.5 text-xs transition-colors cursor-pointer ${
-                    unit === u
-                      ? "border-primary bg-primary/10 text-primary font-medium"
-                      : "border-border text-muted-foreground hover:bg-muted"
-                  }`}
-                >
-                  {u}
-                </button>
-              ))}
-            </div>
+            {isUnitLocked ? (
+              <p className="text-[11px] text-amber-700">
+                Đã khóa đơn vị tính vì thuốc đã có lô hàng hoặc giao dịch phát
+                sinh (tránh lệch sổ sách cũ).
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {COMMON_UNITS.map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => setUnit(u)}
+                    className={`rounded-md border px-2 py-0.5 text-xs transition-colors cursor-pointer ${
+                      unit === u
+                        ? "border-primary bg-primary/10 text-primary font-medium"
+                        : "border-border text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

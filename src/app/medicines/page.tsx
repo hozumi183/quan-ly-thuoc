@@ -6,13 +6,16 @@ export const dynamic = "force-dynamic";
 
 export default async function MedicinesPage() {
   const user = await requirePageUser();
-  const { medicines, nextSuggestedCode } = await getMedicinesWithStock();
+  const isAdmin = user.role === "ADMIN";
+  const { medicines, nextSuggestedCode } = await getMedicinesWithStock({
+    includeInactive: isAdmin,
+  });
 
   return (
     <MedicinesClient
       initialMedicines={medicines}
       initialSuggestedCode={nextSuggestedCode}
-      isAdmin={user.role === "ADMIN"}
+      isAdmin={isAdmin}
     />
   );
 }

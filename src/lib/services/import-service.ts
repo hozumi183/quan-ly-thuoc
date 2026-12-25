@@ -83,6 +83,37 @@ export async function createImportReceiptTx(
     throw new Error("Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh.");
   }
 
+  const medicineNameById = new Map(medicines.map((m) => [m.id, m.name]));
+
+  // 2b. Kiểm tra quy tắc nghiệp vụ từng dòng: chặn hết hạn cho IMPORT & chặn trùng lô trong cùng phiếu
+  const normalizedItems = input.items.map((item) => {
+    const batchNumber = item.batchNumber.trim().toUpperCase();
+    const expiryDate = normalizeExpiryDateUtc(item.expiryDate);
+    return {
+      ...item,
+      batchNumber,
+      expiryDate,
+    };
+  });
+
+  const seenBatchKeys = new Set<string>();
+  for (const item of normalizedItems) {
+    const medName = medicineNameById.get(item.medicineId) ?? item.medicineId;
+    if (receiptType === "IMPORT" && item.expiryDate < todayExpiry) {
+      throw new Error(
+        `Không được nhập lô "${item.batchNumber}" của thuốc "${medName}" đã hết hạn sử dụng vào phiếu nhập hàng mới.`
+      );
+    }
+
+    const batchKey = `${item.medicineId}|${item.batchNumber}|${item.expiryDate.toISOString()}`;
+    if (seenBatchKeys.has(batchKey)) {
+      throw new Error(
+        `Trong cùng phiếu có dòng trùng Thuốc "${medName}", Số lô "${item.batchNumber}" và Hạn sử dụng. Vui lòng gộp số lượng lại để tránh nhập đúp.`
+      );
+    }
+    seenBatchKeys.add(batchKey);
+  }
+
   // 3. Sinh mã phiếu nguyên tử trong ngày (PN-/TDK-YYYYMMDD-XXXX)
   const receiptCode = await nextDailyDocumentCode(
     tx,
@@ -109,40 +140,60 @@ export async function createImportReceiptTx(
     },
   });
 
-  // 5. Cộng dồn tồn kho vào MedicineBatch, tạo ImportItem và ghi StockTransaction
-  for (const item of input.items) {
-    const expiryDate = normalizeExpiryDateUtc(item.expiryDate);
+  // 5. Cộng dồn tồn kho vào MedicineBatch (giá vốn bình quân gia quyền nếu lô cũ còn tồn), tạo ImportItem và ghi StockTransaction
+  for (const item of normalizedItems) {
+    const { expiryDate, batchNumber } = item;
     const subtotal = item.quantity * item.unitPrice;
 
-    const batch = await tx.medicineBatch.upsert({
+    const existingBatch = await tx.medicineBatch.findUnique({
       where: {
         medicineId_batchNumber_expiryDate: {
           medicineId: item.medicineId,
-          batchNumber: item.batchNumber,
+          batchNumber,
           expiryDate,
         },
       },
-      update: {
-        initialQty: { increment: item.quantity },
-        remainingQty: { increment: item.quantity },
-        importPrice: item.unitPrice,
-      },
-      create: {
-        medicineId: item.medicineId,
-        batchNumber: item.batchNumber,
-        expiryDate,
-        initialQty: item.quantity,
-        remainingQty: item.quantity,
-        importPrice: item.unitPrice,
-      },
     });
+
+    let batch;
+    if (existingBatch) {
+      const oldQty = existingBatch.remainingQty;
+      const oldPrice = existingBatch.importPrice;
+      const weightedImportPrice =
+        oldQty > 0
+          ? Math.round(
+              (oldQty * oldPrice + item.quantity * item.unitPrice) /
+                (oldQty + item.quantity)
+            )
+          : item.unitPrice;
+
+      batch = await tx.medicineBatch.update({
+        where: { id: existingBatch.id },
+        data: {
+          initialQty: { increment: item.quantity },
+          remainingQty: { increment: item.quantity },
+          importPrice: weightedImportPrice,
+        },
+      });
+    } else {
+      batch = await tx.medicineBatch.create({
+        data: {
+          medicineId: item.medicineId,
+          batchNumber,
+          expiryDate,
+          initialQty: item.quantity,
+          remainingQty: item.quantity,
+          importPrice: item.unitPrice,
+        },
+      });
+    }
 
     await tx.importItem.create({
       data: {
         receiptId: receipt.id,
         medicineId: item.medicineId,
         batchId: batch.id,
-        batchNumber: item.batchNumber,
+        batchNumber,
         expiryDate,
         quantity: item.quantity,
         unitPrice: item.unitPrice,

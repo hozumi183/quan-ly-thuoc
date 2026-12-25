@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  formatDateKeyVn,
+  getTodayDateOnlyUtc,
+  isValidCalendarDate,
+  normalizeExpiryDateUtc,
+} from "@/lib/date-vn";
 
 export const RECEIPT_TYPES = ["IMPORT", "OPENING_STOCK", "AUDIT"] as const;
 export type ImportReceiptType = (typeof RECEIPT_TYPES)[number];
@@ -24,7 +30,18 @@ export const importItemInputSchema = z.object({
     .string()
     .min(1, "Hạn sử dụng là bắt buộc")
     .max(40, "Hạn sử dụng không hợp lệ")
-    .refine((val) => !Number.isNaN(Date.parse(val)), "Hạn sử dụng không hợp lệ"),
+    .refine((val) => {
+      const trimmed = val.trim();
+      const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+      if (ymd) {
+        return isValidCalendarDate(
+          Number(ymd[1]),
+          Number(ymd[2]),
+          Number(ymd[3])
+        );
+      }
+      return !Number.isNaN(Date.parse(trimmed));
+    }, "Hạn sử dụng không hợp lệ"),
   quantity: z.coerce
     .number()
     .int("Số lượng phải là số nguyên")
@@ -57,11 +74,38 @@ export const createImportReceiptSchema = z
   .superRefine((data, ctx) => {
     if (data.type === "IMPORT" && data.supplierName.trim().length < 2) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["supplierName"],
         message: "Vui lòng chọn hoặc nhập tên nhà cung cấp",
       });
     }
+
+    const todayExpiry = getTodayDateOnlyUtc();
+    const seenBatchKeys = new Set<string>();
+
+    data.items.forEach((item, idx) => {
+      const expiryUtc = normalizeExpiryDateUtc(item.expiryDate);
+
+      // Chặn nhập hàng đã hết hạn đối với phiếu nhập hàng mới (IMPORT)
+      if (data.type === "IMPORT" && expiryUtc < todayExpiry) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["items", idx, "expiryDate"],
+          message: `Dòng ${idx + 1}: Không được nhập lô "${item.batchNumber}" đã hết hạn sử dụng vào phiếu nhập hàng mới.`,
+        });
+      }
+
+      // Chặn trùng (Thuốc, Số lô, HSD) trong cùng một phiếu
+      const key = `${item.medicineId}|${item.batchNumber.trim().toUpperCase()}|${formatDateKeyVn(expiryUtc, "-")}`;
+      if (seenBatchKeys.has(key)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["items", idx, "batchNumber"],
+          message: `Dòng ${idx + 1}: Trùng lặp cùng Thuốc, Số lô "${item.batchNumber}" và Hạn sử dụng trong cùng phiếu. Vui lòng gộp số lượng lại.`,
+        });
+      }
+      seenBatchKeys.add(key);
+    });
   });
 
 export type CreateImportReceiptInput = Omit<

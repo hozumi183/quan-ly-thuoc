@@ -21,15 +21,21 @@ export function getDaysBetween(from: Date, to: Date): number {
 export async function getMedicinesWithStock(params?: {
   q?: string;
   status?: string;
+  includeInactive?: boolean;
 }): Promise<{ medicines: MedicineWithStockDTO[]; nextSuggestedCode: string }> {
   const todayExpiry = getTodayDateOnlyUtc();
 
   const [rawMedicines, allCodes] = await Promise.all([
     prisma.medicine.findMany({
-      where: { isActive: true },
+      where: params?.includeInactive ? undefined : { isActive: true },
       include: {
         batches: {
           orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
+        },
+        _count: {
+          select: {
+            stockLogs: true,
+          },
         },
       },
       orderBy: [{ code: "asc" }],
@@ -105,6 +111,8 @@ export async function getMedicinesWithStock(params?: {
       importPrice: med.importPrice,
       sellPrice: med.sellPrice,
       minStock: med.minStock,
+      isActive: med.isActive,
+      hasActivity: med.batches.length > 0 || med._count.stockLogs > 0,
       validStock,
       expiredStock,
       nearestExpiryDate,

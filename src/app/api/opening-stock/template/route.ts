@@ -45,15 +45,26 @@ export async function GET() {
   const aoa: (string | number)[][] = [headers, ...sampleRows];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
 
-  // Ép kiểu chuỗi cột Hạn sử dụng (cột 6) để Excel không tự đảo ngày/tháng
-  for (let r = 1; r < aoa.length; r++) {
+  // Ép kiểu chuỗi Text (@) cho cột Hạn sử dụng (cột G, index 6) cho 2 dòng mẫu + 500 dòng trống
+  const BLANK_TEXT_ROWS = 500;
+  const totalFormattedRows = aoa.length + BLANK_TEXT_ROWS;
+
+  for (let r = 1; r < totalFormattedRows; r++) {
     const addr = XLSX.utils.encode_cell({ r, c: 6 });
-    const cell = ws[addr];
-    if (cell) {
-      cell.t = "s";
-      cell.z = "@";
+    const existing = ws[addr];
+    if (existing) {
+      existing.t = "s";
+      existing.v = String(existing.v ?? "");
+      existing.z = "@";
+    } else {
+      ws[addr] = { t: "s", v: "", z: "@" };
     }
   }
+
+  ws["!ref"] = XLSX.utils.encode_range({
+    s: { r: 0, c: 0 },
+    e: { r: totalFormattedRows - 1, c: headers.length - 1 },
+  });
 
   ws["!cols"] = [
     { wch: 14 },

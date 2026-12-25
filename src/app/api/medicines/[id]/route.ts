@@ -84,6 +84,23 @@ export async function PATCH(
       }
     }
 
+    // Chặn đổi đơn vị tính (unit) nếu thuốc đã có lô hàng hoặc giao dịch phát sinh
+    if (parsed.data.unit !== existing.unit) {
+      const [batchCount, txCount] = await Promise.all([
+        prisma.medicineBatch.count({ where: { medicineId: id } }),
+        prisma.stockTransaction.count({ where: { medicineId: id } }),
+      ]);
+      if (batchCount > 0 || txCount > 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Không thể thay đổi đơn vị tính của thuốc đã có lô hàng hoặc giao dịch phát sinh để tránh lệch sổ sách hóa đơn cũ.",
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const updated = await prisma.medicine.update({
       where: { id },
       data: parsed.data,
@@ -116,6 +133,22 @@ export async function DELETE(
       return NextResponse.json(
         { error: "Không tìm thấy thuốc cần xóa" },
         { status: 404 }
+      );
+    }
+
+    // Chặn xóa mềm nếu thuốc vẫn còn tồn kho (cả lô còn hạn lẫn lô hết hạn)
+    const remainingAgg = await prisma.medicineBatch.aggregate({
+      where: { medicineId: id, remainingQty: { gt: 0 } },
+      _sum: { remainingQty: true },
+    });
+
+    if ((remainingAgg._sum.remainingQty ?? 0) > 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Không thể ngừng kinh doanh thuốc đang còn tồn kho. Vui lòng xuất hết hoặc kiểm kê về 0 trước.",
+        },
+        { status: 409 }
       );
     }
 

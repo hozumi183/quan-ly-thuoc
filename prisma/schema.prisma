@@ -154,6 +154,7 @@ model SaleItem {
   batchId    String
   quantity   Int           // SL trừ từ lô này
   unitPrice  Int           // Giá bán tại thời điểm xuất
+  unitCost   Int           @default(0) // Giá vốn của lô tại thời điểm xuất (VNĐ)
   subtotal   BigInt        // quantity * unitPrice
 
   invoice    SaleInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)

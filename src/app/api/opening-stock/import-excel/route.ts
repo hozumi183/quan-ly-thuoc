@@ -13,6 +13,7 @@ import {
 
 const MAX_EXCEL_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 const MAX_EXCEL_ROWS = 500;
+const MAX_RAW_SHEET_ROWS = 2000; // Cho phép file mẫu có sẵn 500 dòng trống định dạng Text (@)
 
 function hasZipMagicBytes(buf: Buffer): boolean {
   return (
@@ -185,19 +186,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 4. Giới hạn tối đa 500 dòng dữ liệu mỗi lần upload
-    if (rows.length > MAX_EXCEL_ROWS) {
+    // Chặn file quá lớn ở mức raw sheet trước khi duyệt
+    if (rows.length > MAX_RAW_SHEET_ROWS) {
       return NextResponse.json(
         {
-          error: `File Excel có ${rows.length} dòng, vượt quá giới hạn tối đa ${MAX_EXCEL_ROWS} dòng mỗi lần tải lên. Vui lòng chia nhỏ file.`,
+          error: `File Excel có quá nhiều dòng (${rows.length} dòng). Vui lòng chia nhỏ tối đa ${MAX_EXCEL_ROWS} dòng dữ liệu mỗi lần tải lên.`,
         },
         { status: 400 }
       );
     }
 
-    // 5. Parse & Validate từng dòng bằng Zod trước khi ghi vào DB
+    // 4. Parse & Validate từng dòng bằng Zod trước khi ghi vào DB (bỏ qua dòng trống từ file mẫu)
     const parsedRows: ValidatedExcelRow[] = [];
     const errors: string[] = [];
+    let nonEmptyRowCount = 0;
 
     rows.forEach((rawRow, idx) => {
       const rowNum = idx + 2; // Dòng 1 là tiêu đề
@@ -242,18 +244,21 @@ export async function POST(request: NextRequest) {
       );
       const sellRaw = pick("giabanvnd", "giaban", "sellprice");
 
-      // Bỏ qua dòng hoàn toàn trống
+      // Bỏ qua dòng hoàn toàn trống (bao gồm các dòng trống đã format sẵn cột HSD trong file mẫu)
       if (!code && !name && !batchNumber && !qtyRaw) {
+        return;
+      }
+
+      nonEmptyRowCount += 1;
+      if (nonEmptyRowCount > MAX_EXCEL_ROWS) {
         return;
       }
 
       const expiryDate = parseExcelExpiryDate(expiryRaw) ?? "";
       const quantity = parseInteger(qtyRaw);
       const unitPrice = parseInteger(costRaw, 0);
-      const parsedSellPrice = parseInteger(sellRaw, unitPrice);
-      const sellPrice = Number.isNaN(parsedSellPrice)
-        ? Number.NaN
-        : parsedSellPrice;
+      const hasSellInput = String(sellRaw ?? "").trim() !== "";
+      const sellPrice = hasSellInput ? parseInteger(sellRaw) : unitPrice;
 
       const validated = excelOpeningStockRowSchema.safeParse({
         code,
@@ -279,6 +284,15 @@ export async function POST(request: NextRequest) {
         ...validated.data,
       });
     });
+
+    if (nonEmptyRowCount > MAX_EXCEL_ROWS) {
+      return NextResponse.json(
+        {
+          error: `File Excel có ${nonEmptyRowCount} dòng dữ liệu, vượt quá giới hạn tối đa ${MAX_EXCEL_ROWS} dòng mỗi lần tải lên. Vui lòng chia nhỏ file.`,
+        },
+        { status: 400 }
+      );
+    }
 
     if (errors.length > 0) {
       return NextResponse.json(
@@ -330,24 +344,41 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        // Kiểm tra trước các dòng chỉ có mã mới nhưng thiếu Tên thuốc
-        const missingNameErrors: string[] = [];
+        // Kiểm tra trước các dòng chỉ có mã mới nhưng thiếu Tên thuốc & kiểm tra trùng (Thuốc, Số lô, HSD) trong cùng file
+        const txValidationErrors: string[] = [];
         const plannedNewCodes = new Set<string>();
+        const seenBatchRowByKey = new Map<string, number>();
+
         for (const row of parsedRows) {
           const matched =
             (row.code ? medByCode.get(row.code) : undefined) ??
             (row.name ? medByName.get(row.name.toLowerCase()) : undefined);
           if (!matched && !row.name && !plannedNewCodes.has(row.code)) {
-            missingNameErrors.push(
+            txValidationErrors.push(
               `Dòng ${row.rowNum}: Mã thuốc "${row.code}" chưa có trong danh mục — vui lòng điền thêm cột Tên thuốc để hệ thống tự tạo mới.`
             );
           } else if (!matched && row.code && row.name) {
             plannedNewCodes.add(row.code);
           }
+
+          const medIdentity = matched
+            ? `id:${matched.id}`
+            : row.code
+              ? `code:${row.code}`
+              : `name:${row.name.toLowerCase()}`;
+          const dupKey = `${medIdentity}|${row.batchNumber}|${row.expiryDate}`;
+          const prevRowNum = seenBatchRowByKey.get(dupKey);
+          if (prevRowNum !== undefined) {
+            txValidationErrors.push(
+              `Dòng ${row.rowNum}: Trùng lặp cùng Thuốc, Số lô "${row.batchNumber}" và HSD ${row.expiryDate} với dòng ${prevRowNum} trong cùng file Excel. Vui lòng gộp số lượng lại.`
+            );
+          } else {
+            seenBatchRowByKey.set(dupKey, row.rowNum);
+          }
         }
 
-        if (missingNameErrors.length > 0) {
-          throw new ExcelRowValidationError(missingNameErrors);
+        if (txValidationErrors.length > 0) {
+          throw new ExcelRowValidationError(txValidationErrors);
         }
 
         let createdMedicinesCount = 0;

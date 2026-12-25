@@ -12,8 +12,11 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const q = searchParams.get("q") ?? undefined;
     const status = searchParams.get("status") ?? undefined;
+    const includeInactive =
+      searchParams.get("includeInactive") === "true" &&
+      auth.session.role === "ADMIN";
 
-    const result = await getMedicinesWithStock({ q, status });
+    const result = await getMedicinesWithStock({ q, status, includeInactive });
     return NextResponse.json(result);
   } catch (error) {
     console.error("GET /api/medicines error:", error);

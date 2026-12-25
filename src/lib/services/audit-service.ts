@@ -247,6 +247,26 @@ export async function createInventoryAudit(
         });
         const balanceAfter = validStockAgg._sum.remainingQty ?? 0;
 
+        const isExpiredBatch =
+          normalizeExpiryDateUtc(adj.expiryDate) < todayExpiry;
+        const baseNote =
+          adj.reason ||
+          input.note?.trim() ||
+          "Cân bằng kho sau kiểm kê";
+
+        let txNote = baseNote;
+        if (isExpiredBatch) {
+          const physicalStockAgg = await tx.medicineBatch.aggregate({
+            where: {
+              medicineId: adj.medicineId,
+              remainingQty: { gt: 0 },
+            },
+            _sum: { remainingQty: true },
+          });
+          const physicalAfter = physicalStockAgg._sum.remainingQty ?? 0;
+          txNote = `${baseNote} [Lô hết hạn — không đổi tồn khả dụng; tồn lô sau KK: ${adj.actualQty}, tổng tồn vật lý: ${physicalAfter}]`;
+        }
+
         await tx.stockTransaction.create({
           data: {
             type: "AUDIT",
@@ -257,10 +277,7 @@ export async function createInventoryAudit(
             unitPrice: adj.unitCost,
             totalAmount: BigInt(adj.differenceValue),
             balanceAfter,
-            note:
-              adj.reason ||
-              input.note?.trim() ||
-              "Cân bằng kho sau kiểm kê",
+            note: txNote,
             createdById: createdById ?? null,
             createdAt: auditTime,
           },
