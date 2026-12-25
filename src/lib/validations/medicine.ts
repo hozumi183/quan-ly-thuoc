@@ -36,15 +36,18 @@ export const medicineSchema = z.object({
   importPrice: z.coerce
     .number()
     .int("Giá nhập phải là số nguyên (VNĐ)")
-    .min(0, "Giá nhập không được âm"),
+    .min(0, "Giá nhập không được âm")
+    .max(100_000_000, "Giá nhập tối đa 100.000.000 VNĐ"),
   sellPrice: z.coerce
     .number()
     .int("Giá bán phải là số nguyên (VNĐ)")
-    .min(0, "Giá bán không được âm"),
+    .min(0, "Giá bán không được âm")
+    .max(100_000_000, "Giá bán tối đa 100.000.000 VNĐ"),
   minStock: z.coerce
     .number()
     .int("Ngưỡng tồn tối thiểu phải là số nguyên")
-    .min(0, "Ngưỡng tồn tối thiểu không được âm"),
+    .min(0, "Ngưỡng tồn tối thiểu không được âm")
+    .max(1_000_000, "Ngưỡng tồn tối thiểu tối đa 1.000.000"),
 });
 
 export type MedicineInput = z.infer<typeof medicineSchema>;

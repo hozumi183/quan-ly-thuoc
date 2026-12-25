@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { computeAuditDifference } from "@/lib/audit";
+import { nextDailyDocumentCode } from "@/lib/code-counter";
 import { resolveImportDateTime } from "@/lib/services/import-service";
 import {
   formatDateKeyVn,
@@ -71,7 +72,7 @@ export async function getAuditPageData(): Promise<{
     note: a.note,
     totalItems: a.totalItems,
     totalDifferenceQty: a.totalDifferenceQty,
-    totalDifferenceValue: a.totalDifferenceValue,
+    totalDifferenceValue: Number(a.totalDifferenceValue),
     createdAt: a.createdAt.toISOString(),
     items: a.items.map((item) => ({
       id: item.id,
@@ -86,7 +87,7 @@ export async function getAuditPageData(): Promise<{
       actualQty: item.actualQty,
       differenceQty: item.differenceQty,
       unitCost: item.unitCost,
-      differenceValue: item.differenceValue,
+      differenceValue: Number(item.differenceValue),
       reason: item.reason,
     })),
   }));
@@ -99,7 +100,7 @@ export async function createInventoryAudit(
 ): Promise<InventoryAuditDTO> {
   const todayExpiry = getTodayDateOnlyUtc();
   const auditTime = resolveImportDateTime(input.auditDate);
-  const codePrefix = `KK-${formatDateKeyVn(auditTime)}-`;
+  const dateKey = formatDateKeyVn(auditTime);
 
   return prisma.$transaction(
     async (tx) => {
@@ -169,21 +170,8 @@ export async function createInventoryAudit(
         );
       }
 
-      // 2. Sinh mã phiếu kiểm kê tuần tự KK-YYYYMMDD-XXX
-      const latest = await tx.inventoryAudit.findMany({
-        where: { code: { startsWith: codePrefix } },
-        select: { code: true },
-        orderBy: { code: "desc" },
-        take: 1,
-      });
-
-      let nextSeq = 1;
-      if (latest.length > 0) {
-        const tail = latest[0].code.slice(codePrefix.length);
-        const parsed = Number.parseInt(tail, 10);
-        if (!Number.isNaN(parsed)) nextSeq = parsed + 1;
-      }
-      const auditCode = `${codePrefix}${String(nextSeq).padStart(3, "0")}`;
+      // 2. Sinh mã phiếu kiểm kê nguyên tử KK-YYYYMMDD-XXXX
+      const auditCode = await nextDailyDocumentCode(tx, "KK", dateKey);
 
       const totalDifferenceQty = adjustments.reduce(
         (sum, a) => sum + a.differenceQty,
@@ -202,7 +190,7 @@ export async function createInventoryAudit(
           note: input.note?.trim() || null,
           totalItems: adjustments.length,
           totalDifferenceQty,
-          totalDifferenceValue,
+          totalDifferenceValue: BigInt(totalDifferenceValue),
         },
       });
 
@@ -237,7 +225,7 @@ export async function createInventoryAudit(
             actualQty: adj.actualQty,
             differenceQty: adj.differenceQty,
             unitCost: adj.unitCost,
-            differenceValue: adj.differenceValue,
+            differenceValue: BigInt(adj.differenceValue),
             reason: adj.reason,
           },
         });
@@ -260,7 +248,7 @@ export async function createInventoryAudit(
             batchId: adj.batchId,
             quantityChange: adj.differenceQty,
             unitPrice: adj.unitCost,
-            totalAmount: adj.differenceValue,
+            totalAmount: BigInt(adj.differenceValue),
             balanceAfter,
             note:
               adj.reason ||
@@ -295,7 +283,7 @@ export async function createInventoryAudit(
         note: audit.note,
         totalItems: audit.totalItems,
         totalDifferenceQty: audit.totalDifferenceQty,
-        totalDifferenceValue: audit.totalDifferenceValue,
+        totalDifferenceValue: Number(audit.totalDifferenceValue),
         createdAt: audit.createdAt.toISOString(),
         items: createdItems,
       };

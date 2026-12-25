@@ -218,13 +218,13 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
   for (const inv of recentInvoices7d) {
     const key = formatDateKeyVn(inv.saleDate, "-");
     const entry = trendMap.get(key);
-    if (entry) entry.revenue += inv.totalAmount;
+    if (entry) entry.revenue += Number(inv.totalAmount);
   }
 
   for (const imp of recentImports7d) {
     const key = formatDateKeyVn(imp.importDate, "-");
     const entry = trendMap.get(key);
-    if (entry) entry.importAmount += imp.totalAmount;
+    if (entry) entry.importAmount += Number(imp.totalAmount);
   }
 
   const dailyTrend = Array.from(trendMap.values());
@@ -247,7 +247,7 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
       medicineUnit: log.medicine.unit,
       batchNumber: log.batch.batchNumber,
       quantityChange: log.quantityChange,
-      totalAmount: log.totalAmount,
+      totalAmount: Number(log.totalAmount),
       createdAt: log.createdAt.toISOString(),
     };
   });
@@ -256,9 +256,9 @@ export async function getDashboardData(): Promise<DashboardDataDTO> {
     kpis: {
       totalMedicines: medicines.length,
       activeBatchesCount,
-      todayRevenue: todaySalesAgg._sum.totalAmount ?? 0,
+      todayRevenue: Number(todaySalesAgg._sum.totalAmount ?? 0),
       todayInvoiceCount: todaySalesAgg._count.id,
-      monthRevenue: monthSalesAgg._sum.totalAmount ?? 0,
+      monthRevenue: Number(monthSalesAgg._sum.totalAmount ?? 0),
       monthInvoiceCount: monthSalesAgg._count.id,
       lowStockCount: lowStockMedicines.length,
       expiring30Count,

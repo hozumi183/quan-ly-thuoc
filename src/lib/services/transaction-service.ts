@@ -157,7 +157,7 @@ function mapTransactionRow(r: RawTransactionRow): StockTransactionDTO {
     expiryDate: r.batch.expiryDate.toISOString(),
     quantityChange: r.quantityChange,
     unitPrice: r.unitPrice,
-    totalAmount: r.totalAmount,
+    totalAmount: Number(r.totalAmount),
     balanceAfter: r.balanceAfter,
     note: r.note,
     createdAt: r.createdAt.toISOString(),
@@ -210,7 +210,7 @@ export async function getFilteredTransactions(
   for (const group of grouped) {
     const type = normalizeTxType(group.type);
     const count = group._count.id;
-    const sum = group._sum.totalAmount ?? 0;
+    const sum = Number(group._sum.totalAmount ?? 0);
 
     if (type === "EXPORT") {
       exportCount += count;

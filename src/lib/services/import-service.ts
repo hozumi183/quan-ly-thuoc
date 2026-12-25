@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { nextDailyDocumentCode } from "@/lib/code-counter";
 import {
   formatDateKeyVn,
   getTodayDateOnlyUtc,
@@ -40,9 +41,8 @@ export async function createImportReceiptTx(
   const receiptType: CreatableReceiptType = input.type ?? "IMPORT";
   const importDate = resolveImportDateTime(input.importDate);
   const dateKey = formatDateKeyVn(importDate);
-  const codePrefix = `${getReceiptPrefix(receiptType)}-${dateKey}-`;
 
-  // 1. Xử lý Nhà cung cấp (chỉ tạo Supplier cho phiếu IMPORT; phiếu tồn đầu kỳ dùng nhãn nội bộ)
+  // 1. Xử lý Nhà cung cấp (chỉ tạo Supplier cho phiếu IMPORT; dùng upsert tránh race P2002)
   let supplierId: string | null = null;
   let supplierName =
     input.supplierName?.trim() || getDefaultSupplierLabel(receiptType);
@@ -59,17 +59,13 @@ export async function createImportReceiptTx(
     }
 
     if (!supplierId && supplierName) {
-      const existingByName = await tx.supplier.findUnique({
+      const supplier = await tx.supplier.upsert({
         where: { name: supplierName },
+        update: {},
+        create: { name: supplierName },
+        select: { id: true },
       });
-      if (existingByName) {
-        supplierId = existingByName.id;
-      } else {
-        const createdSupplier = await tx.supplier.create({
-          data: { name: supplierName },
-        });
-        supplierId = createdSupplier.id;
-      }
+      supplierId = supplier.id;
     }
   }
 
@@ -86,21 +82,12 @@ export async function createImportReceiptTx(
     throw new Error("Có mặt hàng thuốc không tồn tại hoặc đã ngừng kinh doanh.");
   }
 
-  // 3. Sinh mã phiếu tuần tự trong ngày (PN-/TDK-YYYYMMDD-XXX)
-  const existingCodes = await tx.importReceipt.findMany({
-    where: { code: { startsWith: codePrefix } },
-    select: { code: true },
-    orderBy: { code: "desc" },
-    take: 1,
-  });
-
-  let nextSeq = 1;
-  if (existingCodes.length > 0) {
-    const tail = existingCodes[0].code.slice(codePrefix.length);
-    const parsed = Number.parseInt(tail, 10);
-    if (!Number.isNaN(parsed)) nextSeq = parsed + 1;
-  }
-  const receiptCode = `${codePrefix}${String(nextSeq).padStart(3, "0")}`;
+  // 3. Sinh mã phiếu nguyên tử trong ngày (PN-/TDK-YYYYMMDD-XXXX)
+  const receiptCode = await nextDailyDocumentCode(
+    tx,
+    getReceiptPrefix(receiptType),
+    dateKey
+  );
 
   const totalAmount = input.items.reduce(
     (sum, item) => sum + item.quantity * item.unitPrice,
@@ -115,7 +102,7 @@ export async function createImportReceiptTx(
       supplierId,
       supplierName,
       importDate,
-      totalAmount,
+      totalAmount: BigInt(totalAmount),
       note: input.note?.trim() || null,
     },
   });
@@ -157,7 +144,7 @@ export async function createImportReceiptTx(
         expiryDate,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        subtotal,
+        subtotal: BigInt(subtotal),
       },
     });
 
@@ -186,7 +173,7 @@ export async function createImportReceiptTx(
         batchId: batch.id,
         quantityChange: item.quantity,
         unitPrice: item.unitPrice,
-        totalAmount: subtotal,
+        totalAmount: BigInt(subtotal),
         balanceAfter,
         note: defaultTxNote,
         createdAt: importDate,
@@ -194,7 +181,10 @@ export async function createImportReceiptTx(
     });
   }
 
-  return receipt;
+  return {
+    ...receipt,
+    totalAmount: Number(receipt.totalAmount),
+  };
 }
 
 export async function createImportReceipt(input: CreateImportReceiptInput) {
@@ -254,7 +244,7 @@ export async function getImportPageData(options?: {
     supplierId: r.supplierId,
     supplierName: r.supplierName,
     importDate: r.importDate.toISOString(),
-    totalAmount: r.totalAmount,
+    totalAmount: Number(r.totalAmount),
     note: r.note,
     createdAt: r.createdAt.toISOString(),
     items: r.items.map((item) => ({
@@ -267,7 +257,7 @@ export async function getImportPageData(options?: {
       expiryDate: item.expiryDate.toISOString(),
       quantity: item.quantity,
       unitPrice: item.unitPrice,
-      subtotal: item.subtotal,
+      subtotal: Number(item.subtotal),
     })),
   }));
 

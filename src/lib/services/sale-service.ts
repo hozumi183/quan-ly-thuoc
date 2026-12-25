@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { allocateFefoBatches } from "@/lib/fefo";
+import { nextDailyDocumentCode } from "@/lib/code-counter";
 import {
   formatDateKeyVn,
   getDaysBetweenUtc,
@@ -17,7 +18,7 @@ export async function createSaleInvoice(
 ): Promise<SaleInvoiceDTO> {
   const now = new Date();
   const todayExpiry = getTodayDateOnlyUtc(now);
-  const codePrefix = `HD-${formatDateKeyVn(now)}-`;
+  const dateKey = formatDateKeyVn(now);
 
   // Gộp các dòng trùng medicineId để kiểm tra tồn kho chính xác tuyệt đối
   const qtyByMedicine = new Map<string, number>();
@@ -29,21 +30,8 @@ export async function createSaleInvoice(
   }
 
   return prisma.$transaction(async (tx) => {
-    // 1. Sinh mã hóa đơn tuần tự trong ngày (HD-YYYYMMDD-XXX)
-    const latest = await tx.saleInvoice.findMany({
-      where: { code: { startsWith: codePrefix } },
-      select: { code: true },
-      orderBy: { code: "desc" },
-      take: 1,
-    });
-
-    let nextSeq = 1;
-    if (latest.length > 0) {
-      const tail = latest[0].code.slice(codePrefix.length);
-      const parsed = Number.parseInt(tail, 10);
-      if (!Number.isNaN(parsed)) nextSeq = parsed + 1;
-    }
-    const invoiceCode = `${codePrefix}${String(nextSeq).padStart(3, "0")}`;
+    // 1. Sinh mã hóa đơn nguyên tử trong ngày (HD-YYYYMMDD-XXXX)
+    const invoiceCode = await nextDailyDocumentCode(tx, "HD", dateKey);
 
     // 2. Kiểm tra tồn kho khả dụng & tính phân bổ FEFO cho từng thuốc
     const plannedLines: {
@@ -119,7 +107,7 @@ export async function createSaleInvoice(
         code: invoiceCode,
         customerName: input.customerName,
         saleDate: now,
-        totalAmount,
+        totalAmount: BigInt(totalAmount),
         note: input.note?.trim() || null,
       },
     });
@@ -152,7 +140,7 @@ export async function createSaleInvoice(
           batchId: line.batchId,
           quantity: line.quantity,
           unitPrice: line.unitPrice,
-          subtotal: line.subtotal,
+          subtotal: BigInt(line.subtotal),
         },
       });
 
@@ -164,7 +152,7 @@ export async function createSaleInvoice(
           batchId: line.batchId,
           quantityChange: -line.quantity,
           unitPrice: line.unitPrice,
-          totalAmount: line.subtotal,
+          totalAmount: BigInt(line.subtotal),
           balanceAfter: line.balanceAfter,
           note: `Bán lẻ - ${invoice.customerName}`,
           createdAt: now,
@@ -190,7 +178,7 @@ export async function createSaleInvoice(
       code: invoice.code,
       customerName: invoice.customerName,
       saleDate: invoice.saleDate.toISOString(),
-      totalAmount: invoice.totalAmount,
+      totalAmount: Number(invoice.totalAmount),
       note: invoice.note,
       items: createdItems,
     };
@@ -268,7 +256,7 @@ export async function getPosPageData(): Promise<{
     code: inv.code,
     customerName: inv.customerName,
     saleDate: inv.saleDate.toISOString(),
-    totalAmount: inv.totalAmount,
+    totalAmount: Number(inv.totalAmount),
     note: inv.note,
     items: inv.items.map((item) => ({
       id: item.id,
@@ -280,7 +268,7 @@ export async function getPosPageData(): Promise<{
       expiryDate: item.batch.expiryDate.toISOString(),
       quantity: item.quantity,
       unitPrice: item.unitPrice,
-      subtotal: item.subtotal,
+      subtotal: Number(item.subtotal),
     })),
   }));
 

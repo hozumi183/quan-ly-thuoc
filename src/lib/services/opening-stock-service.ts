@@ -104,7 +104,7 @@ export async function getOpeningStockReport(filters?: {
       expiryDate: item.expiryDate.toISOString(),
       quantity: item.quantity,
       unitPrice: item.unitPrice,
-      subtotal: item.subtotal,
+      subtotal: Number(item.subtotal),
       currentRemainingQty: item.batch.remainingQty,
       importDate: item.receipt.importDate.toISOString(),
       note: item.receipt.note,

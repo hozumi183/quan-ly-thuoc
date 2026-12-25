@@ -1,21 +1,23 @@
 import { z } from "zod";
 
 export const auditItemInputSchema = z.object({
-  batchId: z.string().min(1, "Thiếu thông tin lô thuốc"),
+  batchId: z.string().min(1, "Thiếu thông tin lô thuốc").max(50, "Mã định danh lô không hợp lệ"),
   actualQty: z.coerce
     .number()
     .int("Tồn thực tế phải là số nguyên")
-    .min(0, "Tồn thực tế không được âm"),
+    .min(0, "Tồn thực tế không được âm")
+    .max(1_000_000, "Tồn thực tế tối đa 1.000.000"),
   reason: z.string().trim().max(200, "Lý do quá dài").optional().nullable(),
 });
 
 export const createAuditSchema = z
   .object({
-    auditDate: z.string().optional(),
+    auditDate: z.string().max(40).optional(),
     note: z.string().trim().max(500, "Ghi chú quá dài").optional().nullable(),
     items: z
       .array(auditItemInputSchema)
-      .min(1, "Phiếu kiểm kê phải có ít nhất 1 lô thuốc"),
+      .min(1, "Phiếu kiểm kê phải có ít nhất 1 lô thuốc")
+      .max(200, "Mỗi phiên kiểm kê tối đa 200 lô thuốc"),
   })
   .superRefine((data, ctx) => {
     const seen = new Set<string>();

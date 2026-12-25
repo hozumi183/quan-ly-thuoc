@@ -13,7 +13,7 @@ export const RECEIPT_TYPE_LABELS: Record<ImportReceiptType, string> = {
 };
 
 export const importItemInputSchema = z.object({
-  medicineId: z.string().min(1, "Vui lòng chọn thuốc"),
+  medicineId: z.string().min(1, "Vui lòng chọn thuốc").max(50, "Mã định danh thuốc không hợp lệ"),
   batchNumber: z
     .string()
     .trim()
@@ -23,32 +23,36 @@ export const importItemInputSchema = z.object({
   expiryDate: z
     .string()
     .min(1, "Hạn sử dụng là bắt buộc")
+    .max(40, "Hạn sử dụng không hợp lệ")
     .refine((val) => !Number.isNaN(Date.parse(val)), "Hạn sử dụng không hợp lệ"),
   quantity: z.coerce
     .number()
     .int("Số lượng phải là số nguyên")
-    .min(1, "Số lượng nhập phải lớn hơn 0"),
+    .min(1, "Số lượng nhập phải lớn hơn 0")
+    .max(1_000_000, "Số lượng nhập tối đa 1.000.000"),
   unitPrice: z.coerce
     .number()
     .int("Giá nhập phải là số nguyên (VNĐ)")
-    .min(0, "Giá nhập không được âm"),
+    .min(0, "Giá nhập không được âm")
+    .max(100_000_000, "Giá nhập tối đa 100.000.000 VNĐ"),
 });
 
 export const createImportReceiptSchema = z
   .object({
     type: z.enum(CREATABLE_RECEIPT_TYPES).optional().default("IMPORT"),
-    supplierId: z.string().optional().nullable(),
+    supplierId: z.string().max(50).optional().nullable(),
     supplierName: z
       .string()
       .trim()
       .max(150, "Tên nhà cung cấp quá dài")
       .optional()
       .default(""),
-    importDate: z.string().optional(),
+    importDate: z.string().max(40).optional(),
     note: z.string().trim().max(500).optional().nullable(),
     items: z
       .array(importItemInputSchema)
-      .min(1, "Phiếu nhập phải có ít nhất 1 dòng thuốc"),
+      .min(1, "Phiếu nhập phải có ít nhất 1 dòng thuốc")
+      .max(200, "Mỗi phiếu nhập tối đa 200 dòng thuốc"),
   })
   .superRefine((data, ctx) => {
     if (data.type === "IMPORT" && data.supplierName.trim().length < 2) {

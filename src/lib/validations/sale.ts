@@ -1,11 +1,12 @@
 import { z } from "zod";
 
 export const saleItemInputSchema = z.object({
-  medicineId: z.string().min(1, "Vui lòng chọn thuốc"),
+  medicineId: z.string().min(1, "Vui lòng chọn thuốc").max(50, "Mã định danh thuốc không hợp lệ"),
   quantity: z.coerce
     .number()
     .int("Số lượng bán phải là số nguyên")
-    .min(1, "Số lượng bán phải lớn hơn 0"),
+    .min(1, "Số lượng bán phải lớn hơn 0")
+    .max(1_000_000, "Số lượng bán tối đa 1.000.000"),
 });
 
 export const createSaleInvoiceSchema = z.object({
@@ -18,7 +19,8 @@ export const createSaleInvoiceSchema = z.object({
   note: z.string().trim().max(500).optional().nullable(),
   items: z
     .array(saleItemInputSchema)
-    .min(1, "Hóa đơn phải có ít nhất 1 mặt hàng thuốc"),
+    .min(1, "Hóa đơn phải có ít nhất 1 mặt hàng thuốc")
+    .max(200, "Mỗi hóa đơn tối đa 200 mặt hàng"),
 });
 
 export type CreateSaleInvoiceInput = z.infer<typeof createSaleInvoiceSchema>;

@@ -95,7 +95,7 @@ model ImportReceipt {
   supplierId   String?
   supplierName String       // Lưu snapshot tên NCC hiển thị nhanh kể cả khi nhập tự do
   importDate   DateTime     @default(now())
-  totalAmount  Int          // Tổng tiền phiếu nhập (VNĐ)
+  totalAmount  BigInt       // Tổng tiền phiếu nhập (VNĐ)
   note         String?
   createdById  String?      // Dự phòng cho phân quyền người dùng sau này
   createdAt    DateTime     @default(now())
@@ -118,7 +118,7 @@ model ImportItem {
   expiryDate  DateTime
   quantity    Int
   unitPrice   Int           // Giá nhập tại thời điểm lập phiếu
-  subtotal    Int           // quantity * unitPrice
+  subtotal    BigInt        // quantity * unitPrice
 
   receipt     ImportReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
   medicine    Medicine      @relation(fields: [medicineId], references: [id])
@@ -131,7 +131,7 @@ model SaleInvoice {
   code         String     @unique // Mã hóa đơn (VD: HD-20261221-001)
   customerName String     @default("Khách lẻ")
   saleDate     DateTime   @default(now())
-  totalAmount  Int        // Tổng doanh thu hóa đơn (VNĐ)
+  totalAmount  BigInt     // Tổng doanh thu hóa đơn (VNĐ)
   note         String?
   createdById  String?    // Dự phòng cho phân quyền người dùng sau này
   createdAt    DateTime   @default(now())
@@ -150,7 +150,7 @@ model SaleItem {
   batchId    String
   quantity   Int           // SL trừ từ lô này
   unitPrice  Int           // Giá bán tại thời điểm xuất
-  subtotal   Int           // quantity * unitPrice
+  subtotal   BigInt        // quantity * unitPrice
 
   invoice    SaleInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   medicine   Medicine      @relation(fields: [medicineId], references: [id])
@@ -166,7 +166,7 @@ model StockTransaction {
   batchId        String
   quantityChange Int           // Dương (+qty) khi nhập, Âm (-qty) khi xuất
   unitPrice      Int
-  totalAmount    Int
+  totalAmount    BigInt
   balanceAfter   Int           // Tổng tồn kho khả dụng của thuốc sau giao dịch
   note           String?
   createdById    String?       // Dự phòng cho phân quyền người dùng sau này
@@ -188,7 +188,7 @@ model InventoryAudit {
   note                 String?
   totalItems           Int                  // Số dòng có chênh lệch
   totalDifferenceQty   Int                  // Tổng chênh lệch có dấu
-  totalDifferenceValue Int                  // Tổng (chênh lệch * giá vốn lô), có dấu
+  totalDifferenceValue BigInt               // Tổng (chênh lệch * giá vốn lô), có dấu
   createdById          String?
   createdAt            DateTime             @default(now())
   updatedAt            DateTime             @updatedAt
@@ -210,7 +210,7 @@ model InventoryAuditItem {
   actualQty       Int            // Tồn thực tế đếm được
   differenceQty   Int            // actualQty - systemQty
   unitCost        Int            // Giá vốn của lô
-  differenceValue Int            // differenceQty * unitCost
+  differenceValue BigInt         // differenceQty * unitCost
   reason          String?
   createdAt       DateTime       @default(now())
 
@@ -220,4 +220,13 @@ model InventoryAuditItem {
 
   @@index([medicineId])
   @@index([batchId])
+}
+
+/// 11. Bộ đếm sinh mã tự động nguyên tử (chống race condition & lỗi kẹt sau 999)
+model CodeCounter {
+  prefix  String
+  dateKey String
+  seq     Int    @default(0)
+
+  @@id([prefix, dateKey])
 }
