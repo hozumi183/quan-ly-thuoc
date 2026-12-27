@@ -81,11 +81,12 @@ export interface SaleInvoiceItemDTO {
   medicineCode: string;
   medicineName: string;
   medicineUnit: string;
+  batchId: string;
   batchNumber: string;
   expiryDate: string;
   quantity: number;
   unitPrice: number;
-  unitCost: number;
+  unitCost?: number;
   subtotal: number;
 }
 

@@ -19,6 +19,9 @@ export async function getPharmacySetting(): Promise<PharmacySettingDTO> {
       phone: row.phone,
       gppCode: row.gppCode,
       footerNote: row.footerNote,
+      bankId: row.bankId ?? null,
+      bankAccountNumber: row.bankAccountNumber ?? null,
+      bankAccountName: row.bankAccountName ?? null,
     };
   } catch {
     return DEFAULT_PHARMACY_SETTING;
@@ -36,6 +39,9 @@ export async function upsertPharmacySetting(
       phone: input.phone,
       gppCode: input.gppCode,
       footerNote: input.footerNote,
+      bankId: input.bankId ?? null,
+      bankAccountNumber: input.bankAccountNumber ?? null,
+      bankAccountName: input.bankAccountName ?? null,
     },
     create: {
       id: DEFAULT_SETTING_ID,
@@ -44,6 +50,9 @@ export async function upsertPharmacySetting(
       phone: input.phone,
       gppCode: input.gppCode,
       footerNote: input.footerNote,
+      bankId: input.bankId ?? null,
+      bankAccountNumber: input.bankAccountNumber ?? null,
+      bankAccountName: input.bankAccountName ?? null,
     },
   });
 
@@ -53,5 +62,8 @@ export async function upsertPharmacySetting(
     phone: saved.phone,
     gppCode: saved.gppCode,
     footerNote: saved.footerNote,
+    bankId: saved.bankId ?? null,
+    bankAccountNumber: saved.bankAccountNumber ?? null,
+    bankAccountName: saved.bankAccountName ?? null,
   };
 }

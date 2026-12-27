@@ -53,7 +53,7 @@ export function MedicineFormDialog({
       setName(editingMedicine.name);
       setActiveIngredient(editingMedicine.activeIngredient);
       setUnit(editingMedicine.unit);
-      setImportPrice(String(editingMedicine.importPrice));
+      setImportPrice(String(editingMedicine.importPrice ?? 0));
       setSellPrice(String(editingMedicine.sellPrice));
       setMinStock(String(editingMedicine.minStock));
     } else {

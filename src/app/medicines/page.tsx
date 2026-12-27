@@ -9,6 +9,7 @@ export default async function MedicinesPage() {
   const isAdmin = user.role === "ADMIN";
   const { medicines, nextSuggestedCode } = await getMedicinesWithStock({
     includeInactive: isAdmin,
+    includeImportPrice: isAdmin,
   });
 
   return (

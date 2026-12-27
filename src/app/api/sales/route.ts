@@ -13,7 +13,9 @@ export async function GET() {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    const data = await getPosPageData();
+    const data = await getPosPageData({
+      includeUnitCost: auth.session.role === "ADMIN",
+    });
     return NextResponse.json(data);
   } catch (error) {
     return handleApiError(error, "GET /api/sales");
@@ -39,7 +41,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const invoice = await createSaleInvoice(parsed.data, auth.session.userId);
+    const invoice = await createSaleInvoice(parsed.data, auth.session.userId, {
+      includeUnitCost: auth.session.role === "ADMIN",
+    });
     return NextResponse.json({ invoice }, { status: 201 });
   } catch (error) {
     return handleApiError(error, "POST /api/sales");

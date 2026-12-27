@@ -296,13 +296,16 @@ model User {
   @@index([isActive])
 }
 
-/// 13. Cấu hình thông tin nhà thuốc (tự động in lên hóa đơn bán lẻ)
+/// 13. Cấu hình thông tin nhà thuốc (tự động in lên hóa đơn bán lẻ & VietQR)
 model PharmacySetting {
-  id         String   @id @default("default")
-  name       String   @default("Nhà thuốc PharmaStock")
-  address    String   @default("")
-  phone      String   @default("")
-  gppCode    String   @default("")
-  footerNote String   @default("Cảm ơn quý khách đã mua hàng! Vui lòng kiểm tra thuốc và hạn sử dụng trước khi rời quầy.")
-  updatedAt  DateTime @updatedAt
+  id                String   @id @default("default")
+  name              String   @default("Nhà thuốc PharmaStock")
+  address           String   @default("")
+  phone             String   @default("")
+  gppCode           String   @default("")
+  footerNote        String   @default("Cảm ơn quý khách đã mua hàng! Vui lòng kiểm tra thuốc và hạn sử dụng trước khi rời quầy.")
+  bankId            String?
+  bankAccountNumber String?
+  bankAccountName   String?
+  updatedAt         DateTime @updatedAt
 }

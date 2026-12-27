@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { toast } from "sonner";
 import {
   Search,
@@ -15,6 +15,7 @@ import {
   Banknote,
   Landmark,
   Ban,
+  QrCode,
 } from "lucide-react";
 import { allocateFefoBatches } from "@/lib/fefo";
 import { getTodayDateOnlyUtc } from "@/lib/date-vn";
@@ -24,7 +25,11 @@ import {
   type PosMedicineDTO,
   type SaleInvoiceDTO,
 } from "@/lib/validations/sale";
-import type { PharmacySettingDTO } from "@/lib/validations/settings";
+import {
+  buildVietQrUrl,
+  hasVietQrConfig,
+  type PharmacySettingDTO,
+} from "@/lib/validations/settings";
 import {
   formatDate,
   formatDateTime,
@@ -72,6 +77,7 @@ interface CartItem {
 }
 
 const QUICK_CASH_AMOUNTS = [50_000, 100_000, 200_000, 500_000] as const;
+const POS_MEDICINE_PAGE_SIZE = 80;
 
 export function PosClient({
   initialMedicines,
@@ -79,11 +85,11 @@ export function PosClient({
   pharmacySetting,
   isAdmin,
 }: PosClientProps) {
-  const router = useRouter();
   const [medicines, setMedicines] = useState<PosMedicineDTO[]>(initialMedicines);
   const [invoices, setInvoices] = useState<SaleInvoiceDTO[]>(initialInvoices);
 
   const [search, setSearch] = useState("");
+  const [displayLimit, setDisplayLimit] = useState(POS_MEDICINE_PAGE_SIZE);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [customerName, setCustomerName] = useState("");
@@ -131,6 +137,13 @@ export function PosClient({
       .filter((item) => item.searchBlob.includes(nq))
       .map((item) => item.med);
   }, [medicines, indexedMedicines, search]);
+
+  const visibleMedicines = useMemo(
+    () => filteredMedicines.slice(0, displayLimit),
+    [filteredMedicines, displayLimit]
+  );
+
+  const vietQrConfigured = hasVietQrConfig(pharmacySetting);
 
   const cartDetails = useMemo(() => {
     const today = getTodayDateOnlyUtc();
@@ -182,6 +195,71 @@ export function PosClient({
   const paidAmount = customerPaid ? Number(customerPaid) : 0;
   const hasPaidInput = customerPaid.trim() !== "";
   const changeAmount = hasPaidInput ? paidAmount - totalAmount : 0;
+
+  const checkoutQrAddInfo = useMemo(() => {
+    const customerSlug = normalizeVietnamese(customerName || "")
+      .replace(/[^a-z0-9 ]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 24);
+    return customerSlug
+      ? `Thanh toan don thuoc ${customerSlug}`
+      : "Thanh toan don thuoc";
+  }, [customerName]);
+
+  const checkoutVietQrUrl = useMemo(() => {
+    if (
+      paymentMethod !== "TRANSFER" ||
+      totalAmount <= 0 ||
+      !vietQrConfigured ||
+      !pharmacySetting.bankId ||
+      !pharmacySetting.bankAccountNumber
+    ) {
+      return null;
+    }
+    return buildVietQrUrl({
+      bankId: pharmacySetting.bankId,
+      bankAccountNumber: pharmacySetting.bankAccountNumber,
+      bankAccountName: pharmacySetting.bankAccountName,
+      amount: totalAmount,
+      addInfo: checkoutQrAddInfo,
+    });
+  }, [
+    paymentMethod,
+    totalAmount,
+    vietQrConfigured,
+    pharmacySetting.bankId,
+    pharmacySetting.bankAccountNumber,
+    pharmacySetting.bankAccountName,
+    checkoutQrAddInfo,
+  ]);
+
+  const viewingInvoiceQrUrl = useMemo(() => {
+    if (
+      !viewingInvoice ||
+      viewingInvoice.paymentMethod !== "TRANSFER" ||
+      viewingInvoice.status !== "COMPLETED" ||
+      viewingInvoice.totalAmount <= 0 ||
+      !vietQrConfigured ||
+      !pharmacySetting.bankId ||
+      !pharmacySetting.bankAccountNumber
+    ) {
+      return null;
+    }
+    return buildVietQrUrl({
+      bankId: pharmacySetting.bankId,
+      bankAccountNumber: pharmacySetting.bankAccountNumber,
+      bankAccountName: pharmacySetting.bankAccountName,
+      amount: viewingInvoice.totalAmount,
+      addInfo: `Thanh toan ${viewingInvoice.code}`,
+    });
+  }, [
+    viewingInvoice,
+    vietQrConfigured,
+    pharmacySetting.bankId,
+    pharmacySetting.bankAccountNumber,
+    pharmacySetting.bankAccountName,
+  ]);
 
   // Phím tắt tại quầy: F2 (tìm thuốc), F9 (thanh toán), Esc (đóng dialog / bỏ focus)
   useEffect(() => {
@@ -397,6 +475,62 @@ export function PosClient({
     }
   }
 
+  /**
+   * Cập nhật tồn kho tức thì ở client chỉ cho các thuốc vừa bán
+   * (tránh tải lại toàn bộ 1.500–3.000 thuốc sau mỗi đơn hàng).
+   */
+  function applySoldInvoiceLocally(createdInvoice: SaleInvoiceDTO) {
+    const deductedByMedicine = new Map<string, Map<string, number>>();
+    for (const item of createdInvoice.items) {
+      let batchDeducts = deductedByMedicine.get(item.medicineId);
+      if (!batchDeducts) {
+        batchDeducts = new Map<string, number>();
+        deductedByMedicine.set(item.medicineId, batchDeducts);
+      }
+      const key = item.batchId || item.batchNumber;
+      batchDeducts.set(key, (batchDeducts.get(key) ?? 0) + item.quantity);
+    }
+
+    setMedicines((prev) =>
+      prev.map((med) => {
+        const batchDeducts = deductedByMedicine.get(med.id);
+        if (!batchDeducts) return med;
+
+        const nextValidBatches = med.validBatches
+          .map((batch) => {
+            const deducted =
+              batchDeducts.get(batch.id) ??
+              batchDeducts.get(batch.batchNumber) ??
+              0;
+            if (deducted <= 0) return batch;
+            return {
+              ...batch,
+              remainingQty: Math.max(0, batch.remainingQty - deducted),
+            };
+          })
+          .filter((batch) => batch.remainingQty > 0);
+
+        const nextValidStock = nextValidBatches.reduce(
+          (sum, b) => sum + b.remainingQty,
+          0
+        );
+
+        return {
+          ...med,
+          validStock: nextValidStock,
+          validBatches: nextValidBatches,
+        };
+      })
+    );
+
+    setInvoices((prev) =>
+      [createdInvoice, ...prev.filter((inv) => inv.id !== createdInvoice.id)].slice(
+        0,
+        30
+      )
+    );
+  }
+
   async function handleCheckout(e: React.FormEvent) {
     e.preventDefault();
 
@@ -451,17 +585,17 @@ export function PosClient({
         return;
       }
 
+      const createdInvoice = data.invoice as SaleInvoiceDTO;
       setCart([]);
       setQtyDrafts({});
       setCustomerName("");
       setNote("");
       setPaymentMethod("CASH");
       setCustomerPaid("");
-      await refreshPosData();
-      router.refresh();
-      setViewingInvoice(data.invoice);
+      applySoldInvoiceLocally(createdInvoice);
+      setViewingInvoice(createdInvoice);
       toast.success(
-        `Đã lập hóa đơn ${data.invoice.code} (${PAYMENT_METHOD_LABELS[data.invoice.paymentMethod as PaymentMethod] ?? "Tiền mặt"}) và tự động trừ kho theo FEFO.`
+        `Đã lập hóa đơn ${createdInvoice.code} (${PAYMENT_METHOD_LABELS[createdInvoice.paymentMethod] ?? "Tiền mặt"}) và tự động trừ kho theo FEFO.`
       );
     } catch {
       toast.error("Không thể kết nối máy chủ. Vui lòng thử lại.");
@@ -510,7 +644,6 @@ export function PosClient({
         setViewingInvoice(voidedInv);
       }
       await refreshPosData();
-      router.refresh();
       toast.success(
         `Đã hủy hóa đơn ${voidedInv.code} và hoàn tồn kho về đúng từng lô đã xuất.`
       );
@@ -542,7 +675,10 @@ export function PosClient({
                 <Input
                   ref={searchInputRef}
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setDisplayLimit(POS_MEDICINE_PAGE_SIZE);
+                  }}
                   onKeyDown={handleSearchKeyDown}
                   placeholder="Tìm mã, tên thuốc, hoạt chất (gõ không dấu, Enter để thêm)..."
                   className="pl-9"
@@ -552,78 +688,95 @@ export function PosClient({
 
             <CardContent className="pt-0">
               <div className="divide-y divide-border max-h-[540px] overflow-y-auto pr-1">
-                {filteredMedicines.length === 0 ? (
+                {visibleMedicines.length === 0 ? (
                   <div className="py-10 text-center text-sm text-muted-foreground">
                     Không tìm thấy thuốc phù hợp.
                   </div>
                 ) : (
-                  filteredMedicines.map((med) => {
-                    const inCartQty = cartQtyMap.get(med.id) ?? 0;
-                    const nearestBatch = med.validBatches[0];
-                    const isOutOfStock = med.validStock <= 0;
+                  <>
+                    {visibleMedicines.map((med) => {
+                      const inCartQty = cartQtyMap.get(med.id) ?? 0;
+                      const nearestBatch = med.validBatches[0];
+                      const isOutOfStock = med.validStock <= 0;
 
-                    return (
-                      <div
-                        key={med.id}
-                        className="py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono text-xs font-semibold text-primary">
-                              {med.code}
-                            </span>
-                            <span className="font-medium text-sm truncate">
-                              {med.name}
-                            </span>
-                            {inCartQty > 0 && (
-                              <Badge variant="default">
-                                Trong giỏ: {inCartQty}
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="text-xs text-muted-foreground truncate mt-0.5">
-                            {med.activeIngredient}
-                          </p>
-                          <div className="flex items-center gap-3 mt-1 text-xs flex-wrap">
-                            <span className="font-semibold text-foreground">
-                              {formatVND(med.sellPrice)} / {med.unit}
-                            </span>
-                            {isOutOfStock ? (
-                              <Badge variant="destructive">Hết hàng</Badge>
-                            ) : (
-                              <span
-                                className={
-                                  med.validStock < med.minStock
-                                    ? "text-amber-700 font-medium"
-                                    : "text-emerald-700"
-                                }
-                              >
-                                Tồn khả dụng: {med.validStock} {med.unit}
+                      return (
+                        <div
+                          key={med.id}
+                          className="py-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-xs font-semibold text-primary">
+                                {med.code}
                               </span>
-                            )}
-                            {nearestBatch && (
-                              <span className="text-muted-foreground">
-                                Lô xuất tiếp: {nearestBatch.batchNumber} (HSD{" "}
-                                {formatDate(nearestBatch.expiryDate)})
+                              <span className="font-medium text-sm truncate">
+                                {med.name}
                               </span>
-                            )}
+                              {inCartQty > 0 && (
+                                <Badge variant="default">
+                                  Trong giỏ: {inCartQty}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground truncate mt-0.5">
+                              {med.activeIngredient}
+                            </p>
+                            <div className="flex items-center gap-3 mt-1 text-xs flex-wrap">
+                              <span className="font-semibold text-foreground">
+                                {formatVND(med.sellPrice)} / {med.unit}
+                              </span>
+                              {isOutOfStock ? (
+                                <Badge variant="destructive">Hết hàng</Badge>
+                              ) : (
+                                <span
+                                  className={
+                                    med.validStock < med.minStock
+                                      ? "text-amber-700 font-medium"
+                                      : "text-emerald-700"
+                                  }
+                                >
+                                  Tồn khả dụng: {med.validStock} {med.unit}
+                                </span>
+                              )}
+                              {nearestBatch && (
+                                <span className="text-muted-foreground">
+                                  Lô xuất tiếp: {nearestBatch.batchNumber} (HSD{" "}
+                                  {formatDate(nearestBatch.expiryDate)})
+                                </span>
+                              )}
+                            </div>
                           </div>
+
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={inCartQty > 0 ? "secondary" : "outline"}
+                            disabled={isOutOfStock || inCartQty >= med.validStock}
+                            onClick={() => addToCart(med)}
+                            className="shrink-0"
+                          >
+                            <Plus className="h-4 w-4" />
+                            Thêm
+                          </Button>
                         </div>
-
+                      );
+                    })}
+                    {filteredMedicines.length > displayLimit && (
+                      <div className="py-3 text-center">
                         <Button
                           type="button"
+                          variant="ghost"
                           size="sm"
-                          variant={inCartQty > 0 ? "secondary" : "outline"}
-                          disabled={isOutOfStock || inCartQty >= med.validStock}
-                          onClick={() => addToCart(med)}
-                          className="shrink-0"
+                          onClick={() =>
+                            setDisplayLimit((n) => n + POS_MEDICINE_PAGE_SIZE)
+                          }
                         >
-                          <Plus className="h-4 w-4" />
-                          Thêm
+                          Hiển thị thêm ({visibleMedicines.length}/
+                          {filteredMedicines.length} thuốc)
                         </Button>
                       </div>
-                    );
-                  })
+                    )}
+                  </>
                 )}
               </div>
             </CardContent>
@@ -919,6 +1072,66 @@ export function PosClient({
                     </div>
                   )}
 
+                  {paymentMethod === "TRANSFER" && totalAmount > 0 && (
+                    <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-primary flex items-center gap-1.5">
+                          <QrCode className="h-4 w-4" />
+                          Mã VietQR chuyển khoản nhanh
+                        </span>
+                        {vietQrConfigured && pharmacySetting.bankId && (
+                          <Badge variant="secondary" className="text-[10px]">
+                            {pharmacySetting.bankId}
+                          </Badge>
+                        )}
+                      </div>
+
+                      {checkoutVietQrUrl ? (
+                        <div className="flex flex-col sm:flex-row items-center gap-3">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={checkoutVietQrUrl}
+                            alt="Mã VietQR thanh toán chuyển khoản"
+                            className="w-40 h-auto rounded-md border border-border bg-white p-1 shrink-0 shadow-xs"
+                          />
+                          <div className="text-xs space-y-1 text-center sm:text-left min-w-0">
+                            <p className="font-semibold text-foreground">
+                              {pharmacySetting.bankId} —{" "}
+                              <span className="font-mono">
+                                {pharmacySetting.bankAccountNumber}
+                              </span>
+                            </p>
+                            {pharmacySetting.bankAccountName && (
+                              <p className="text-muted-foreground uppercase">
+                                {pharmacySetting.bankAccountName}
+                              </p>
+                            )}
+                            <p className="text-primary font-bold text-sm">
+                              {formatVND(totalAmount)}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground break-words">
+                              Nội dung: <span>{checkoutQrAddInfo}</span>
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          Chưa cấu hình tài khoản ngân hàng VietQR.{" "}
+                          {isAdmin ? (
+                            <Link
+                              href="/settings"
+                              className="text-primary underline font-medium"
+                            >
+                              Cấu hình ngay tại Cài đặt
+                            </Link>
+                          ) : (
+                            "Liên hệ quản trị viên để bật QR chuyển khoản tự động."
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <Button
                     type="submit"
                     className="w-full"
@@ -1169,6 +1382,20 @@ export function PosClient({
             <span>{formatVND(viewingInvoice.totalAmount)}</span>
           </div>
 
+          {viewingInvoiceQrUrl && (
+            <div className="text-center mt-3 pt-2 border-t border-dashed border-black">
+              <p className="text-[10px] font-semibold uppercase mb-1">
+                Quét mã VietQR để chuyển khoản
+              </p>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={viewingInvoiceQrUrl}
+                alt="Mã VietQR hóa đơn"
+                className="w-36 h-auto mx-auto"
+              />
+            </div>
+          )}
+
           <div className="text-center mt-4 pt-2 border-t border-dashed border-black text-[10px] space-y-0.5">
             {pharmacySetting.footerNote
               .split("\n")
@@ -1296,6 +1523,43 @@ export function PosClient({
               {viewingInvoice ? formatVND(viewingInvoice.totalAmount) : ""}
             </span>
           </div>
+
+          {viewingInvoiceQrUrl && viewingInvoice && (
+            <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 flex flex-col sm:flex-row items-center gap-4">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={viewingInvoiceQrUrl}
+                alt={`Mã VietQR hóa đơn ${viewingInvoice.code}`}
+                className="w-44 h-auto rounded-md border border-border bg-white p-1 shrink-0 shadow-xs"
+              />
+              <div className="text-xs space-y-1 text-center sm:text-left">
+                <p className="font-semibold text-primary flex items-center justify-center sm:justify-start gap-1.5">
+                  <QrCode className="h-4 w-4" />
+                  Quét mã VietQR thanh toán hóa đơn
+                </p>
+                <p className="font-semibold text-foreground">
+                  {pharmacySetting.bankId} —{" "}
+                  <span className="font-mono">
+                    {pharmacySetting.bankAccountNumber}
+                  </span>
+                </p>
+                {pharmacySetting.bankAccountName && (
+                  <p className="text-muted-foreground uppercase">
+                    {pharmacySetting.bankAccountName}
+                  </p>
+                )}
+                <p className="text-sm font-bold text-primary">
+                  {formatVND(viewingInvoice.totalAmount)}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Nội dung CK:{" "}
+                  <strong className="font-mono text-foreground">
+                    Thanh toan {viewingInvoice.code}
+                  </strong>
+                </p>
+              </div>
+            </div>
+          )}
         </DialogBody>
         <DialogFooter className="flex-wrap justify-between gap-2">
           <div>

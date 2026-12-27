@@ -271,7 +271,9 @@ export function MedicinesClient({
                 <TableHead>Mã thuốc</TableHead>
                 <TableHead>Tên thuốc &amp; Hoạt chất</TableHead>
                 <TableHead>ĐVT</TableHead>
-                <TableHead className="text-right">Giá nhập</TableHead>
+                {isAdmin && (
+                  <TableHead className="text-right">Giá nhập</TableHead>
+                )}
                 <TableHead className="text-right">Giá bán</TableHead>
                 <TableHead className="text-right">Tồn khả dụng</TableHead>
                 <TableHead>Hạn sử dụng</TableHead>
@@ -283,7 +285,7 @@ export function MedicinesClient({
               {filteredMedicines.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={9}
+                    colSpan={isAdmin ? 9 : 8}
                     className="h-28 text-center text-muted-foreground"
                   >
                     {loading
@@ -306,9 +308,11 @@ export function MedicinesClient({
                       </div>
                     </TableCell>
                     <TableCell className="text-xs">{med.unit}</TableCell>
-                    <TableCell className="text-right text-xs whitespace-nowrap">
-                      {formatVND(med.importPrice)}
-                    </TableCell>
+                    {isAdmin && (
+                      <TableCell className="text-right text-xs whitespace-nowrap">
+                        {formatVND(med.importPrice ?? 0)}
+                      </TableCell>
+                    )}
                     <TableCell className="text-right text-xs font-medium whitespace-nowrap">
                       {formatVND(med.sellPrice)}
                     </TableCell>
@@ -446,6 +450,7 @@ export function MedicinesClient({
       {/* Modal Xem chi tiết lô FEFO */}
       <MedicineBatchesDialog
         medicine={viewingBatches}
+        isAdmin={isAdmin}
         onClose={() => setViewingBatches(null)}
       />
 

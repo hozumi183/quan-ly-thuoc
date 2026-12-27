@@ -18,8 +18,10 @@ import {
 
 export async function createSaleInvoice(
   input: CreateSaleInvoiceInput,
-  createdById?: string | null
+  createdById?: string | null,
+  options?: { includeUnitCost?: boolean }
 ): Promise<SaleInvoiceDTO> {
+  const includeUnitCost = options?.includeUnitCost ?? false;
   const now = new Date();
   const todayExpiry = getTodayDateOnlyUtc(now);
   const dateKey = formatDateKeyVn(now);
@@ -206,11 +208,12 @@ export async function createSaleInvoice(
           medicineCode: line.medicineCode,
           medicineName: line.medicineName,
           medicineUnit: line.medicineUnit,
+          batchId: line.batchId,
           batchNumber: line.batchNumber,
           expiryDate: line.expiryDate.toISOString(),
           quantity: line.quantity,
           unitPrice: line.unitPrice,
-          unitCost: line.unitCost,
+          ...(includeUnitCost ? { unitCost: line.unitCost } : {}),
           subtotal: line.subtotal,
         })
       );
@@ -379,6 +382,7 @@ export async function voidSaleInvoice(
           medicineCode: item.medicine.code,
           medicineName: item.medicine.name,
           medicineUnit: item.medicine.unit,
+          batchId: item.batchId,
           batchNumber: item.batch.batchNumber,
           expiryDate: item.batch.expiryDate.toISOString(),
           quantity: item.quantity,
@@ -392,10 +396,13 @@ export async function voidSaleInvoice(
   );
 }
 
-export async function getPosPageData(): Promise<{
+export async function getPosPageData(options?: {
+  includeUnitCost?: boolean;
+}): Promise<{
   medicines: PosMedicineDTO[];
   recentInvoices: SaleInvoiceDTO[];
 }> {
+  const includeUnitCost = options?.includeUnitCost ?? false;
   const todayExpiry = getTodayDateOnlyUtc();
 
   const [rawMedicines, rawInvoices] = await Promise.all([
@@ -480,11 +487,12 @@ export async function getPosPageData(): Promise<{
       medicineCode: item.medicine.code,
       medicineName: item.medicine.name,
       medicineUnit: item.medicine.unit,
+      batchId: item.batchId,
       batchNumber: item.batch.batchNumber,
       expiryDate: item.batch.expiryDate.toISOString(),
       quantity: item.quantity,
       unitPrice: item.unitPrice,
-      unitCost: item.unitCost,
+      ...(includeUnitCost ? { unitCost: item.unitCost } : {}),
       subtotal: Number(item.subtotal),
     })),
   }));

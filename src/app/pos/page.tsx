@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function PosPage() {
   const user = await requirePageUser();
   const [{ medicines, recentInvoices }, pharmacySetting] = await Promise.all([
-    getPosPageData(),
+    getPosPageData({ includeUnitCost: user.role === "ADMIN" }),
     getPharmacySetting(),
   ]);
 

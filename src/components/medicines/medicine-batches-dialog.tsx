@@ -24,11 +24,13 @@ import {
 
 interface MedicineBatchesDialogProps {
   medicine: MedicineWithStockDTO | null;
+  isAdmin: boolean;
   onClose: () => void;
 }
 
 export function MedicineBatchesDialog({
   medicine,
+  isAdmin,
   onClose,
 }: MedicineBatchesDialogProps) {
   const batches = medicine?.batches ?? [];
@@ -83,7 +85,9 @@ export function MedicineBatchesDialog({
                   <TableHead>Số lô</TableHead>
                   <TableHead>Hạn sử dụng</TableHead>
                   <TableHead className="text-right">Còn tồn</TableHead>
-                  <TableHead className="text-right">Giá nhập</TableHead>
+                  {isAdmin && (
+                    <TableHead className="text-right">Giá nhập</TableHead>
+                  )}
                   <TableHead>Trạng thái</TableHead>
                 </TableRow>
               </TableHeader>
@@ -110,9 +114,11 @@ export function MedicineBatchesDialog({
                         /{batch.initialQty}
                       </span>
                     </TableCell>
-                    <TableCell className="text-right text-xs whitespace-nowrap">
-                      {formatVND(batch.importPrice)}
-                    </TableCell>
+                    {isAdmin && (
+                      <TableCell className="text-right text-xs whitespace-nowrap">
+                        {formatVND(batch.importPrice ?? 0)}
+                      </TableCell>
+                    )}
                     <TableCell>
                       {batch.remainingQty === 0 ? (
                         <Badge variant="outline">Đã xuất hết</Badge>

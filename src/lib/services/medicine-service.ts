@@ -23,10 +23,12 @@ export async function getMedicinesWithStock(params?: {
   q?: string;
   status?: string;
   includeInactive?: boolean;
+  includeImportPrice?: boolean;
 }): Promise<{ medicines: MedicineWithStockDTO[]; nextSuggestedCode: string }> {
   const todayExpiry = getTodayDateOnlyUtc();
   const q = params?.q?.trim() ?? "";
   const statusFilter = params?.status ?? "all";
+  const includeImportPrice = params?.includeImportPrice ?? false;
 
   const where: Prisma.MedicineWhereInput = {
     ...(params?.includeInactive ? {} : { isActive: true }),
@@ -93,17 +95,18 @@ export async function getMedicinesWithStock(params?: {
         }
       }
 
-      return {
+      const batchDto: MedicineBatchDTO = {
         id: b.id,
         batchNumber: b.batchNumber,
         expiryDate: b.expiryDate.toISOString(),
         initialQty: b.initialQty,
         remainingQty: b.remainingQty,
-        importPrice: b.importPrice,
+        ...(includeImportPrice ? { importPrice: b.importPrice } : {}),
         isExpired,
         isExpiringSoon,
         daysUntilExpiry,
       };
+      return batchDto;
     });
 
     let stockStatus: StockStatus = "in_stock";
@@ -113,13 +116,13 @@ export async function getMedicinesWithStock(params?: {
       stockStatus = "low_stock";
     }
 
-    return {
+    const medDto: MedicineWithStockDTO = {
       id: med.id,
       code: med.code,
       name: med.name,
       activeIngredient: med.activeIngredient,
       unit: med.unit,
-      importPrice: med.importPrice,
+      ...(includeImportPrice ? { importPrice: med.importPrice } : {}),
       sellPrice: med.sellPrice,
       minStock: med.minStock,
       isActive: med.isActive,
@@ -133,6 +136,7 @@ export async function getMedicinesWithStock(params?: {
       createdAt: med.createdAt.toISOString(),
       updatedAt: med.updatedAt.toISOString(),
     };
+    return medDto;
   });
 
   const filtered =

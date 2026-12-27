@@ -30,6 +30,21 @@ export async function GET(
       );
     }
 
+    if (auth.session.role !== "ADMIN") {
+      const { importPrice: _medImportPrice, batches, ...safeMedicine } =
+        medicine;
+      void _medImportPrice;
+      const safeBatches = batches.map(
+        ({ importPrice: _batchImportPrice, ...safeBatch }) => {
+          void _batchImportPrice;
+          return safeBatch;
+        }
+      );
+      return NextResponse.json({
+        medicine: { ...safeMedicine, batches: safeBatches },
+      });
+    }
+
     return NextResponse.json({ medicine });
   } catch (error) {
     return handleApiError(error, "GET /api/medicines/[id]");

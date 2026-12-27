@@ -14,11 +14,16 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const q = searchParams.get("q") ?? undefined;
     const status = searchParams.get("status") ?? undefined;
+    const isAdmin = auth.session.role === "ADMIN";
     const includeInactive =
-      searchParams.get("includeInactive") === "true" &&
-      auth.session.role === "ADMIN";
+      searchParams.get("includeInactive") === "true" && isAdmin;
 
-    const result = await getMedicinesWithStock({ q, status, includeInactive });
+    const result = await getMedicinesWithStock({
+      q,
+      status,
+      includeInactive,
+      includeImportPrice: isAdmin,
+    });
     return NextResponse.json(result);
   } catch (error) {
     return handleApiError(error, "GET /api/medicines");

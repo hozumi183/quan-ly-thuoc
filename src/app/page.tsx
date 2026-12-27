@@ -5,7 +5,10 @@ import { DashboardClient } from "@/components/dashboard/dashboard-client";
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  await requirePageUser();
-  const data = await getDashboardData();
-  return <DashboardClient data={data} />;
+  const user = await requirePageUser();
+  const data = await getDashboardData({
+    userId: user.id,
+    role: user.role,
+  });
+  return <DashboardClient data={data} userFullName={user.fullName} />;
 }

@@ -60,7 +60,7 @@ export interface MedicineBatchDTO {
   expiryDate: string;
   initialQty: number;
   remainingQty: number;
-  importPrice: number;
+  importPrice?: number;
   isExpired: boolean;
   isExpiringSoon: boolean;
   daysUntilExpiry: number;
@@ -72,7 +72,7 @@ export interface MedicineWithStockDTO {
   name: string;
   activeIngredient: string;
   unit: string;
-  importPrice: number;
+  importPrice?: number;
   sellPrice: number;
   minStock: number;
   isActive: boolean;
