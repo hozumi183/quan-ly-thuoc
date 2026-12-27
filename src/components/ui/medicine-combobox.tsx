@@ -39,7 +39,7 @@ export function MedicineCombobox({
       medicines.map((m) => ({
         med: m,
         searchBlob: normalizeVietnamese(
-          `${m.code} ${m.barcode ?? ""} ${m.name} ${m.activeIngredient} ${m.unit}`
+          `${m.code} ${m.barcode ?? ""} ${(m.units ?? []).map((u) => u.barcode ?? "").join(" ")} ${m.name} ${m.activeIngredient} ${m.unit}`
         ),
       })),
     [medicines]
@@ -103,7 +103,10 @@ export function MedicineCombobox({
         ? medicines.find(
             (m) =>
               (m.barcode && m.barcode.toLowerCase() === raw) ||
-              m.code.toLowerCase() === raw
+              m.code.toLowerCase() === raw ||
+              (m.units ?? []).some(
+                (u) => u.barcode && u.barcode.toLowerCase() === raw
+              )
           )
         : undefined;
       const chosen = exactMatch ?? visibleItems[highlightIdx];

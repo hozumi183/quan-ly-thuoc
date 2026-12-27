@@ -5,6 +5,7 @@ import {
   isValidCalendarDate,
   normalizeExpiryDateUtc,
 } from "@/lib/date-vn";
+import type { MedicineUnitDTO } from "@/lib/validations/medicine";
 
 export const RECEIPT_TYPES = ["IMPORT", "OPENING_STOCK", "AUDIT"] as const;
 export type ImportReceiptType = (typeof RECEIPT_TYPES)[number];
@@ -51,7 +52,19 @@ export const importItemInputSchema = z.object({
     .number()
     .int("Giá nhập phải là số nguyên (VNĐ)")
     .min(0, "Giá nhập không được âm")
-    .max(100_000_000, "Giá nhập tối đa 100.000.000 VNĐ"),
+    .max(1_000_000_000, "Giá nhập tối đa 1.000.000.000 VNĐ"),
+  unitName: z
+    .string()
+    .trim()
+    .max(30, "Tên đơn vị quá dài")
+    .optional()
+    .nullable(),
+  conversionRate: z.coerce
+    .number()
+    .int("Hệ số quy đổi phải là số nguyên")
+    .min(1, "Hệ số quy đổi phải >= 1")
+    .max(100_000, "Hệ số quy đổi quá lớn")
+    .optional(),
 });
 
 export const createImportReceiptSchema = z
@@ -127,6 +140,10 @@ export interface ImportReceiptItemDTO {
   quantity: number;
   unitPrice: number;
   subtotal: number;
+  unitName?: string | null;
+  conversionRate: number;
+  inputQuantity?: number | null;
+  inputUnitPrice?: number;
 }
 
 export interface ImportReceiptDTO {
@@ -158,4 +175,5 @@ export interface MedicineOptionDTO {
   activeIngredient: string;
   unit: string;
   importPrice: number;
+  units?: MedicineUnitDTO[];
 }

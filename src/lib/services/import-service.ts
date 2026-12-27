@@ -71,13 +71,20 @@ export async function createImportReceiptTx(
     }
   }
 
-  // 2. Kiểm tra toàn bộ mã thuốc tồn tại và đang hoạt động
+  // 2. Kiểm tra toàn bộ mã thuốc tồn tại và đang hoạt động (kèm đơn vị quy đổi)
   const uniqueMedicineIds = Array.from(
     new Set(input.items.map((item) => item.medicineId))
   );
   const medicines = await tx.medicine.findMany({
     where: { id: { in: uniqueMedicineIds }, isActive: true },
-    select: { id: true, name: true },
+    select: {
+      id: true,
+      name: true,
+      unit: true,
+      units: {
+        select: { name: true, conversionRate: true },
+      },
+    },
   });
 
   if (medicines.length !== uniqueMedicineIds.length) {
@@ -87,25 +94,64 @@ export async function createImportReceiptTx(
     );
   }
 
-  const medicineNameById = new Map(medicines.map((m) => [m.id, m.name]));
+  const medicineById = new Map(medicines.map((m) => [m.id, m]));
 
-  // 2b. Kiểm tra quy tắc nghiệp vụ từng dòng: chặn hết hạn cho IMPORT & chặn trùng lô trong cùng phiếu
+  // 2b. Kiểm tra quy tắc nghiệp vụ & quy đổi đa đơn vị về đơn vị cơ bản nhỏ nhất
   const normalizedItems = input.items.map((item) => {
+    const med = medicineById.get(item.medicineId)!;
     const batchNumber = item.batchNumber.trim().toUpperCase();
     const expiryDate = normalizeExpiryDateUtc(item.expiryDate);
+
+    const requestedUnitName = item.unitName?.trim() || "";
+    let resolvedUnitName = med.unit;
+    let resolvedConversionRate = 1;
+
+    if (
+      requestedUnitName &&
+      requestedUnitName.toLowerCase() !== med.unit.toLowerCase()
+    ) {
+      const matchedUnit = med.units.find(
+        (u) => u.name.toLowerCase() === requestedUnitName.toLowerCase()
+      );
+      if (!matchedUnit) {
+        throw new AppError(
+          `Đơn vị "${requestedUnitName}" chưa được cấu hình cho thuốc "${med.name}".`,
+          400
+        );
+      }
+      resolvedUnitName = matchedUnit.name;
+      resolvedConversionRate = matchedUnit.conversionRate;
+    }
+
+    const inputQuantity = item.quantity;
+    const inputImportPrice = item.unitPrice;
+    const baseQty = inputQuantity * resolvedConversionRate;
+    const baseImportPrice = Math.round(
+      inputImportPrice / resolvedConversionRate
+    );
+    const subtotal = inputQuantity * inputImportPrice;
+
     return {
-      ...item,
+      medicineId: item.medicineId,
+      medicineName: med.name,
+      medicineBaseUnit: med.unit,
       batchNumber,
       expiryDate,
+      inputQuantity,
+      inputImportPrice,
+      unitName: resolvedUnitName,
+      conversionRate: resolvedConversionRate,
+      baseQty,
+      baseImportPrice,
+      subtotal,
     };
   });
 
   const seenBatchKeys = new Set<string>();
   for (const item of normalizedItems) {
-    const medName = medicineNameById.get(item.medicineId) ?? item.medicineId;
     if (receiptType === "IMPORT" && item.expiryDate < todayExpiry) {
       throw new AppError(
-        `Không được nhập lô "${item.batchNumber}" của thuốc "${medName}" đã hết hạn sử dụng vào phiếu nhập hàng mới.`,
+        `Không được nhập lô "${item.batchNumber}" của thuốc "${item.medicineName}" đã hết hạn sử dụng vào phiếu nhập hàng mới.`,
         400
       );
     }
@@ -113,7 +159,7 @@ export async function createImportReceiptTx(
     const batchKey = `${item.medicineId}|${item.batchNumber}|${item.expiryDate.toISOString()}`;
     if (seenBatchKeys.has(batchKey)) {
       throw new AppError(
-        `Trong cùng phiếu có dòng trùng Thuốc "${medName}", Số lô "${item.batchNumber}" và Hạn sử dụng. Vui lòng gộp số lượng lại để tránh nhập đúp.`,
+        `Trong cùng phiếu có dòng trùng Thuốc "${item.medicineName}", Số lô "${item.batchNumber}" và Hạn sử dụng. Vui lòng gộp số lượng lại để tránh nhập đúp.`,
         400
       );
     }
@@ -127,8 +173,8 @@ export async function createImportReceiptTx(
     dateKey
   );
 
-  const totalAmount = input.items.reduce(
-    (sum, item) => sum + item.quantity * item.unitPrice,
+  const totalAmount = normalizedItems.reduce(
+    (sum, item) => sum + item.subtotal,
     0
   );
 
@@ -192,10 +238,19 @@ export async function createImportReceiptTx(
   const importItemsData: Prisma.ImportItemCreateManyInput[] = [];
   const stockTransactionsData: Prisma.StockTransactionCreateManyInput[] = [];
 
-  // Cộng dồn tồn kho vào MedicineBatch (giá vốn bình quân gia quyền nếu lô cũ còn tồn)
+  // Cộng dồn tồn kho vào MedicineBatch theo ĐƠN VỊ CƠ BẢN (giá vốn bình quân gia quyền nếu lô cũ còn tồn)
   for (const item of normalizedItems) {
-    const { expiryDate, batchNumber } = item;
-    const subtotal = item.quantity * item.unitPrice;
+    const {
+      expiryDate,
+      batchNumber,
+      baseQty,
+      baseImportPrice,
+      subtotal,
+      unitName,
+      conversionRate,
+      inputQuantity,
+      medicineBaseUnit,
+    } = item;
     const batchKey = `${item.medicineId}|${batchNumber}|${expiryDate.toISOString()}`;
     const existingBatch = existingBatchMap.get(batchKey);
 
@@ -206,16 +261,16 @@ export async function createImportReceiptTx(
       const weightedImportPrice =
         oldQty > 0
           ? Math.round(
-              (oldQty * oldPrice + item.quantity * item.unitPrice) /
-                (oldQty + item.quantity)
+              (oldQty * oldPrice + baseQty * baseImportPrice) /
+                (oldQty + baseQty)
             )
-          : item.unitPrice;
+          : baseImportPrice;
 
       const updated = await tx.medicineBatch.update({
         where: { id: existingBatch.id },
         data: {
-          initialQty: { increment: item.quantity },
-          remainingQty: { increment: item.quantity },
+          initialQty: { increment: baseQty },
+          remainingQty: { increment: baseQty },
           importPrice: weightedImportPrice,
         },
         select: { id: true },
@@ -227,19 +282,19 @@ export async function createImportReceiptTx(
           medicineId: item.medicineId,
           batchNumber,
           expiryDate,
-          initialQty: item.quantity,
-          remainingQty: item.quantity,
-          importPrice: item.unitPrice,
+          initialQty: baseQty,
+          remainingQty: baseQty,
+          importPrice: baseImportPrice,
         },
         select: { id: true },
       });
       batchId = created.id;
     }
 
-    // Cập nhật tổng tồn khả dụng sau giao dịch
+    // Cập nhật tổng tồn khả dụng sau giao dịch (đơn vị cơ bản)
     let balanceAfter = runningValidStockByMed.get(item.medicineId) ?? 0;
     if (expiryDate >= todayExpiry) {
-      balanceAfter += item.quantity;
+      balanceAfter += baseQty;
       runningValidStockByMed.set(item.medicineId, balanceAfter);
     }
 
@@ -249,21 +304,29 @@ export async function createImportReceiptTx(
       batchId,
       batchNumber,
       expiryDate,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
+      quantity: baseQty,
+      unitPrice: baseImportPrice,
       subtotal: BigInt(subtotal),
+      unitName,
+      conversionRate,
+      inputQuantity,
     });
+
+    const txNote =
+      conversionRate > 1
+        ? `${defaultTxNote} (${inputQuantity} ${unitName} = ${baseQty} ${medicineBaseUnit})`
+        : defaultTxNote;
 
     stockTransactionsData.push({
       type: receiptType,
       referenceCode: receipt.code,
       medicineId: item.medicineId,
       batchId,
-      quantityChange: item.quantity,
-      unitPrice: item.unitPrice,
+      quantityChange: baseQty,
+      unitPrice: baseImportPrice,
       totalAmount: BigInt(subtotal),
       balanceAfter,
-      note: defaultTxNote,
+      note: txNote,
       createdById: createdById ?? null,
       createdAt: importDate,
     });
@@ -335,6 +398,16 @@ export async function getImportPageData(options?: {
         activeIngredient: true,
         unit: true,
         importPrice: true,
+        units: {
+          orderBy: [{ conversionRate: "asc" }, { name: "asc" }],
+          select: {
+            id: true,
+            name: true,
+            conversionRate: true,
+            sellPrice: true,
+            barcode: true,
+          },
+        },
       },
     }),
   ]);
@@ -350,18 +423,29 @@ export async function getImportPageData(options?: {
     note: r.note,
     createdByName: r.createdBy?.fullName ?? null,
     createdAt: r.createdAt.toISOString(),
-    items: r.items.map((item) => ({
-      id: item.id,
-      medicineId: item.medicineId,
-      medicineCode: item.medicine.code,
-      medicineName: item.medicine.name,
-      medicineUnit: item.medicine.unit,
-      batchNumber: item.batchNumber,
-      expiryDate: item.expiryDate.toISOString(),
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      subtotal: Number(item.subtotal),
-    })),
+    items: r.items.map((item) => {
+      const subtotalNum = Number(item.subtotal);
+      const inputQty = item.inputQuantity ?? item.quantity;
+      const inputUnitPrice =
+        inputQty > 0 ? Math.round(subtotalNum / inputQty) : item.unitPrice;
+
+      return {
+        id: item.id,
+        medicineId: item.medicineId,
+        medicineCode: item.medicine.code,
+        medicineName: item.medicine.name,
+        medicineUnit: item.medicine.unit,
+        batchNumber: item.batchNumber,
+        expiryDate: item.expiryDate.toISOString(),
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        subtotal: subtotalNum,
+        unitName: item.unitName ?? item.medicine.unit,
+        conversionRate: item.conversionRate ?? 1,
+        inputQuantity: item.inputQuantity ?? item.quantity,
+        inputUnitPrice,
+      };
+    }),
   }));
 
   return { receipts, suppliers, medicines };

@@ -19,6 +19,7 @@ import {
   ScanBarcode,
   X,
   Tag,
+  Package,
 } from "lucide-react";
 import { allocateFefoBatches } from "@/lib/fefo";
 import { getTodayDateOnlyUtc } from "@/lib/date-vn";
@@ -28,6 +29,7 @@ import {
   type PosMedicineDTO,
   type SaleInvoiceDTO,
 } from "@/lib/validations/sale";
+import type { DoseComboDTO } from "@/lib/validations/combo";
 import type { CustomerInvoiceHistoryDTO } from "@/lib/validations/customer";
 import {
   buildVietQrUrl,
@@ -71,17 +73,54 @@ import {
   CustomerSelector,
   type SelectedCustomerState,
 } from "@/components/pos/customer-selector";
+import { ComboPickerDialog } from "@/components/pos/combo-picker-dialog";
 
 interface PosClientProps {
   initialMedicines: PosMedicineDTO[];
   initialInvoices: SaleInvoiceDTO[];
+  initialCombos: DoseComboDTO[];
   pharmacySetting: PharmacySettingDTO;
   isAdmin: boolean;
 }
 
 interface CartItem {
   medicineId: string;
+  /** Số lượng theo đơn vị đang chọn (inputQuantity) */
   quantity: number;
+  /** Tên đơn vị bán đang chọn (mặc định = đơn vị cơ bản med.unit) */
+  unitName?: string;
+  /** Hệ số quy đổi về đơn vị cơ bản (mặc định = 1) */
+  conversionRate?: number;
+}
+
+function resolveCartUnit(
+  med: PosMedicineDTO,
+  item: Pick<CartItem, "unitName" | "conversionRate">
+): {
+  unitName: string;
+  conversionRate: number;
+  unitSellPrice: number;
+} {
+  if (
+    item.unitName &&
+    item.unitName.trim().toLowerCase() !== med.unit.toLowerCase()
+  ) {
+    const matched = (med.units ?? []).find(
+      (u) => u.name.toLowerCase() === item.unitName!.trim().toLowerCase()
+    );
+    if (matched) {
+      return {
+        unitName: matched.name,
+        conversionRate: matched.conversionRate,
+        unitSellPrice: matched.sellPrice,
+      };
+    }
+  }
+  return {
+    unitName: med.unit,
+    conversionRate: 1,
+    unitSellPrice: med.sellPrice,
+  };
 }
 
 interface HeldOrderTab {
@@ -131,11 +170,14 @@ function getNextTabLabel(existingTabs: HeldOrderTab[]): string {
 export function PosClient({
   initialMedicines,
   initialInvoices,
+  initialCombos,
   pharmacySetting,
   isAdmin,
 }: PosClientProps) {
   const [medicines, setMedicines] = useState<PosMedicineDTO[]>(initialMedicines);
   const [invoices, setInvoices] = useState<SaleInvoiceDTO[]>(initialInvoices);
+  const [combos, setCombos] = useState<DoseComboDTO[]>(initialCombos);
+  const [comboDialogOpen, setComboDialogOpen] = useState(false);
 
   const [search, setSearch] = useState("");
   const [displayLimit, setDisplayLimit] = useState(POS_MEDICINE_PAGE_SIZE);
@@ -189,14 +231,26 @@ export function PosClient({
                     ? t.label
                     : `Đơn ${idx + 1}`,
                 cart: Array.isArray(t.cart)
-                  ? t.cart.filter(
-                      (c) =>
-                        c &&
-                        typeof c.medicineId === "string" &&
-                        validIds.has(c.medicineId) &&
-                        Number.isInteger(c.quantity) &&
-                        c.quantity > 0
-                    )
+                  ? t.cart
+                      .filter(
+                        (c) =>
+                          c &&
+                          typeof c.medicineId === "string" &&
+                          validIds.has(c.medicineId) &&
+                          Number.isInteger(c.quantity) &&
+                          c.quantity > 0
+                      )
+                      .map((c) => ({
+                        medicineId: c.medicineId,
+                        quantity: c.quantity,
+                        ...(typeof c.unitName === "string" && c.unitName
+                          ? { unitName: c.unitName }
+                          : {}),
+                        ...(Number.isInteger(c.conversionRate) &&
+                        (c.conversionRate ?? 0) >= 1
+                          ? { conversionRate: c.conversionRate }
+                          : {}),
+                      }))
                   : [],
                 customerId:
                   typeof t.customerId === "string" && t.customerId
@@ -318,10 +372,26 @@ export function PosClient({
   }
 
   const barcodeMap = useMemo(() => {
-    const map = new Map<string, PosMedicineDTO>();
+    const map = new Map<
+      string,
+      { med: PosMedicineDTO; unitName: string; conversionRate: number }
+    >();
     for (const m of medicines) {
       if (m.barcode) {
-        map.set(m.barcode.trim().toLowerCase(), m);
+        map.set(m.barcode.trim().toLowerCase(), {
+          med: m,
+          unitName: m.unit,
+          conversionRate: 1,
+        });
+      }
+      for (const u of m.units ?? []) {
+        if (u.barcode) {
+          map.set(u.barcode.trim().toLowerCase(), {
+            med: m,
+            unitName: u.name,
+            conversionRate: u.conversionRate,
+          });
+        }
       }
     }
     return map;
@@ -335,17 +405,23 @@ export function PosClient({
     return map;
   }, [medicines]);
 
-  const cartQtyMap = useMemo(
-    () => new Map(cart.map((c) => [c.medicineId, c.quantity])),
-    [cart]
-  );
+  const cartBaseQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of cart) {
+      const med = medicineMap.get(c.medicineId);
+      if (!med) continue;
+      const { conversionRate } = resolveCartUnit(med, c);
+      map.set(c.medicineId, (map.get(c.medicineId) ?? 0) + c.quantity * conversionRate);
+    }
+    return map;
+  }, [cart, medicineMap]);
 
   const indexedMedicines = useMemo(
     () =>
       medicines.map((m) => ({
         med: m,
         searchBlob: normalizeVietnamese(
-          `${m.code} ${m.barcode ?? ""} ${m.name} ${m.activeIngredient}`
+          `${m.code} ${m.barcode ?? ""} ${(m.units ?? []).map((u) => u.barcode ?? "").join(" ")} ${m.name} ${m.activeIngredient}`
         ),
       })),
     [medicines]
@@ -374,6 +450,13 @@ export function PosClient({
         const med = medicineMap.get(item.medicineId);
         if (!med) return null;
 
+        const { unitName, conversionRate, unitSellPrice } = resolveCartUnit(
+          med,
+          item
+        );
+        const baseQty = item.quantity * conversionRate;
+        const maxInputQty = Math.floor(med.validStock / conversionRate);
+
         let fefoAllocations: {
           batchNumber: string;
           expiryDate: Date;
@@ -384,7 +467,7 @@ export function PosClient({
         try {
           const result = allocateFefoBatches(
             med.validBatches,
-            item.quantity,
+            baseQty,
             today,
             med.name,
             med.unit
@@ -398,7 +481,12 @@ export function PosClient({
         return {
           medicine: med,
           quantity: item.quantity,
-          subtotal: item.quantity * med.sellPrice,
+          unitName,
+          conversionRate,
+          unitSellPrice,
+          baseQty,
+          maxInputQty,
+          subtotal: item.quantity * unitSellPrice,
           fefoAllocations,
           stockError,
         };
@@ -531,6 +619,7 @@ export function PosClient({
         if (
           !viewingInvoice &&
           !voidTarget &&
+          !comboDialogOpen &&
           !submitting &&
           cart.length > 0 &&
           !hasStockError &&
@@ -542,6 +631,10 @@ export function PosClient({
       }
 
       if (e.key === "Escape") {
+        if (comboDialogOpen) {
+          setComboDialogOpen(false);
+          return;
+        }
         if (voidTarget) {
           setVoidTarget(null);
           return;
@@ -565,6 +658,7 @@ export function PosClient({
   }, [
     viewingInvoice,
     voidTarget,
+    comboDialogOpen,
     submitting,
     cart.length,
     hasStockError,
@@ -581,32 +675,128 @@ export function PosClient({
     });
   }
 
-  function addToCart(med: PosMedicineDTO) {
+  function addToCart(
+    med: PosMedicineDTO,
+    preferredUnit?: { unitName: string; conversionRate: number }
+  ) {
     if (med.validStock <= 0) {
       toast.error(`Thuốc "${med.name}" hiện đã hết tồn kho khả dụng.`);
       return;
     }
 
+    const targetUnitName = preferredUnit?.unitName ?? med.unit;
+    const targetRate = preferredUnit?.conversionRate ?? 1;
+
     clearQtyDraft(med.id);
     patchActiveTab((tab) => {
       const existing = tab.cart.find((c) => c.medicineId === med.id);
       if (existing) {
-        if (existing.quantity >= med.validStock) {
+        const currentUnit = resolveCartUnit(med, existing);
+        const currentBaseQty = existing.quantity * currentUnit.conversionRate;
+        const nextBaseQty = currentBaseQty + targetRate;
+
+        if (nextBaseQty > med.validStock) {
           toast.error(
             `Không thể thêm tiếp: "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng.`
           );
           return {};
         }
+
+        // Nếu cùng đơn vị đang chọn trong giỏ -> tăng số lượng đơn vị đó
+        if (
+          currentUnit.unitName.toLowerCase() === targetUnitName.toLowerCase()
+        ) {
+          return {
+            cart: tab.cart.map((c) =>
+              c.medicineId === med.id
+                ? {
+                    ...c,
+                    quantity: c.quantity + 1,
+                    unitName: currentUnit.unitName,
+                    conversionRate: currentUnit.conversionRate,
+                  }
+                : c
+            ),
+          };
+        }
+
+        // Khác đơn vị (VD: đang có Viên rồi quét mã vạch Hộp) -> quy đổi về đơn vị giữ nguyên tổng baseQty
+        if (targetRate > 1 && nextBaseQty % targetRate === 0) {
+          return {
+            cart: tab.cart.map((c) =>
+              c.medicineId === med.id
+                ? {
+                    ...c,
+                    quantity: nextBaseQty / targetRate,
+                    unitName: targetUnitName,
+                    conversionRate: targetRate,
+                  }
+                : c
+            ),
+          };
+        }
         return {
           cart: tab.cart.map((c) =>
-            c.medicineId === med.id ? { ...c, quantity: c.quantity + 1 } : c
+            c.medicineId === med.id
+              ? {
+                  ...c,
+                  quantity: nextBaseQty,
+                  unitName: med.unit,
+                  conversionRate: 1,
+                }
+              : c
           ),
         };
       }
+
+      if (targetRate > med.validStock) {
+        toast.error(
+          `Không đủ tồn kho cho 1 ${targetUnitName} "${med.name}" (cần ${targetRate} ${med.unit}, chỉ còn ${med.validStock} ${med.unit}).`
+        );
+        return {};
+      }
+
       return {
-        cart: [...tab.cart, { medicineId: med.id, quantity: 1 }],
+        cart: [
+          ...tab.cart,
+          {
+            medicineId: med.id,
+            quantity: 1,
+            unitName: targetUnitName,
+            conversionRate: targetRate,
+          },
+        ],
       };
     });
+  }
+
+  function updateCartUnit(medicineId: string, nextUnitName: string) {
+    const med = medicineMap.get(medicineId);
+    if (!med) return;
+
+    const resolved = resolveCartUnit(med, { unitName: nextUnitName });
+    if (med.validStock < resolved.conversionRate) {
+      toast.error(
+        `Tồn khả dụng của "${med.name}" chỉ còn ${med.validStock} ${med.unit}, không đủ 1 ${resolved.unitName} (${resolved.conversionRate} ${med.unit}).`
+      );
+      return;
+    }
+
+    const maxInputQty = Math.floor(med.validStock / resolved.conversionRate);
+    clearQtyDraft(medicineId);
+
+    patchActiveTab((tab) => ({
+      cart: tab.cart.map((c) => {
+        if (c.medicineId !== medicineId) return c;
+        const safeQty = Math.max(1, Math.min(c.quantity, maxInputQty));
+        return {
+          ...c,
+          quantity: safeQty,
+          unitName: resolved.unitName,
+          conversionRate: resolved.conversionRate,
+        };
+      }),
+    }));
   }
 
   function updateCartQty(medicineId: string, nextQty: number) {
@@ -622,13 +812,24 @@ export function PosClient({
       return;
     }
 
-    if (nextQty > med.validStock) {
+    const currentItem = activeTab.cart.find((c) => c.medicineId === medicineId);
+    const { unitName, conversionRate } = resolveCartUnit(
+      med,
+      currentItem ?? {}
+    );
+    const maxInputQty = Math.floor(med.validStock / conversionRate);
+
+    if (nextQty > maxInputQty) {
       toast.error(
-        `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`
+        conversionRate > 1
+          ? `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (tối đa ${maxInputQty} ${unitName}).`
+          : `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`
       );
       patchActiveTab((tab) => ({
         cart: tab.cart.map((c) =>
-          c.medicineId === medicineId ? { ...c, quantity: med.validStock } : c
+          c.medicineId === medicineId
+            ? { ...c, quantity: Math.max(1, maxInputQty) }
+            : c
         ),
       }));
       return;
@@ -645,6 +846,13 @@ export function PosClient({
     const med = medicineMap.get(medicineId);
     if (!med) return;
 
+    const currentItem = activeTab.cart.find((c) => c.medicineId === medicineId);
+    const { unitName, conversionRate } = resolveCartUnit(
+      med,
+      currentItem ?? {}
+    );
+    const maxInputQty = Math.max(1, Math.floor(med.validStock / conversionRate));
+
     const trimmed = rawValue.trim();
     if (trimmed === "") {
       setQtyDrafts((prev) => ({ ...prev, [medicineId]: "" }));
@@ -657,17 +865,19 @@ export function PosClient({
       return;
     }
 
-    if (parsed > med.validStock) {
+    if (parsed * conversionRate > med.validStock) {
       toast.error(
-        `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`
+        conversionRate > 1
+          ? `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (tối đa ${maxInputQty} ${unitName}).`
+          : `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`
       );
       setQtyDrafts((prev) => ({
         ...prev,
-        [medicineId]: String(med.validStock),
+        [medicineId]: String(maxInputQty),
       }));
       patchActiveTab((tab) => ({
         cart: tab.cart.map((c) =>
-          c.medicineId === medicineId ? { ...c, quantity: med.validStock } : c
+          c.medicineId === medicineId ? { ...c, quantity: maxInputQty } : c
         ),
       }));
       return;
@@ -689,11 +899,15 @@ export function PosClient({
     const med = medicineMap.get(medicineId);
     if (!med) return;
 
+    const currentItem = activeTab.cart.find((c) => c.medicineId === medicineId);
+    const { conversionRate } = resolveCartUnit(med, currentItem ?? {});
+    const maxInputQty = Math.max(1, Math.floor(med.validStock / conversionRate));
+
     const parsed = Number.parseInt(draft.trim(), 10);
     const normalized =
       Number.isNaN(parsed) || parsed < 1
         ? 1
-        : Math.min(parsed, med.validStock);
+        : Math.min(parsed, maxInputQty);
 
     patchActiveTab((tab) => ({
       cart: tab.cart.map((c) =>
@@ -709,6 +923,127 @@ export function PosClient({
     }));
   }
 
+  function handleApplyCombo(params: {
+    combo: DoseComboDTO;
+    days: number;
+    appendDescriptionToNote: boolean;
+  }) {
+    const { combo, days, appendDescriptionToNote } = params;
+    const nextCart = activeTab.cart.map((c) => ({ ...c }));
+    const shortages: string[] = [];
+    let addedCount = 0;
+
+    for (const item of combo.items) {
+      const med = medicineMap.get(item.medicineId);
+      const neededBaseQty = item.quantity * days;
+
+      if (!med || med.validStock <= 0) {
+        shortages.push(
+          `${item.medicineName} (hết tồn kho, cần ${neededBaseQty} ${item.medicineUnit})`
+        );
+        continue;
+      }
+
+      const existingIdx = nextCart.findIndex((c) => c.medicineId === med.id);
+      const existing = existingIdx >= 0 ? nextCart[existingIdx] : null;
+      const existingUnit = existing ? resolveCartUnit(med, existing) : null;
+      const existingBaseQty =
+        existing && existingUnit
+          ? existing.quantity * existingUnit.conversionRate
+          : 0;
+      const availableRemaining = Math.max(0, med.validStock - existingBaseQty);
+
+      let addedBaseQty = neededBaseQty;
+      if (neededBaseQty > availableRemaining) {
+        shortages.push(
+          `${med.name} (cần ${neededBaseQty} ${med.unit}, chỉ còn ${availableRemaining} ${med.unit})`
+        );
+        if (availableRemaining <= 0) {
+          continue;
+        }
+        addedBaseQty = availableRemaining;
+      }
+
+      const totalBaseQty = existingBaseQty + addedBaseQty;
+
+      if (existing && existingUnit) {
+        if (
+          existingUnit.conversionRate > 1 &&
+          totalBaseQty % existingUnit.conversionRate === 0
+        ) {
+          nextCart[existingIdx] = {
+            ...existing,
+            quantity: totalBaseQty / existingUnit.conversionRate,
+            unitName: existingUnit.unitName,
+            conversionRate: existingUnit.conversionRate,
+          };
+        } else {
+          nextCart[existingIdx] = {
+            ...existing,
+            quantity: totalBaseQty,
+            unitName: med.unit,
+            conversionRate: 1,
+          };
+        }
+      } else {
+        const comboUnit =
+          item.unitName && item.conversionRate > 1
+            ? med.units.find(
+                (u) => u.name.toLowerCase() === item.unitName!.toLowerCase()
+              )
+            : undefined;
+        if (comboUnit && totalBaseQty % comboUnit.conversionRate === 0) {
+          nextCart.push({
+            medicineId: med.id,
+            quantity: totalBaseQty / comboUnit.conversionRate,
+            unitName: comboUnit.name,
+            conversionRate: comboUnit.conversionRate,
+          });
+        } else {
+          nextCart.push({
+            medicineId: med.id,
+            quantity: totalBaseQty,
+            unitName: med.unit,
+            conversionRate: 1,
+          });
+        }
+      }
+
+      addedCount++;
+    }
+
+    if (addedCount > 0) {
+      setQtyDrafts({});
+      let nextNote = activeTab.note;
+      if (appendDescriptionToNote && combo.description) {
+        const comboNoteTag = `[${combo.name} - ${days} ngày]: ${combo.description}`;
+        if (!nextNote.includes(comboNoteTag)) {
+          nextNote = nextNote.trim()
+            ? `${nextNote.trim()} | ${comboNoteTag}`
+            : comboNoteTag;
+        }
+      }
+      patchActiveTab({
+        cart: nextCart,
+        note: nextNote,
+      });
+    }
+
+    if (addedCount > 0 && shortages.length === 0) {
+      toast.success(
+        `Đã thêm "${combo.name}" (${days} ngày • ${addedCount} thuốc) vào ${activeTab.label}.`
+      );
+    } else if (addedCount > 0 && shortages.length > 0) {
+      toast.warning(
+        `Đã thêm ${addedCount} thuốc từ "${combo.name}" (${days} ngày). Không đủ tồn kho: ${shortages.join("; ")}.`
+      );
+    } else {
+      toast.error(
+        `Không thể thêm "${combo.name}" (${days} ngày) vì thiếu tồn kho: ${shortages.join("; ")}.`
+      );
+    }
+  }
+
   function handleRebuyInvoice(historyInv: CustomerInvoiceHistoryDTO) {
     const skippedNames: string[] = [];
     const clampedNotes: string[] = [];
@@ -716,7 +1051,9 @@ export function PosClient({
 
     const nextCartMap = new Map<string, number>();
     for (const c of activeTab.cart) {
-      nextCartMap.set(c.medicineId, c.quantity);
+      const med = medicineMap.get(c.medicineId);
+      const rate = med ? resolveCartUnit(med, c).conversionRate : 1;
+      nextCartMap.set(c.medicineId, (nextCartMap.get(c.medicineId) ?? 0) + c.quantity * rate);
     }
 
     for (const item of historyInv.items) {
@@ -748,10 +1085,15 @@ export function PosClient({
     if (addedCount > 0) {
       setQtyDrafts({});
       patchActiveTab({
-        cart: Array.from(nextCartMap.entries()).map(([medicineId, quantity]) => ({
-          medicineId,
-          quantity,
-        })),
+        cart: Array.from(nextCartMap.entries()).map(([medicineId, quantity]) => {
+          const med = medicineMap.get(medicineId);
+          return {
+            medicineId,
+            quantity,
+            unitName: med?.unit,
+            conversionRate: 1,
+          };
+        }),
       });
     }
 
@@ -784,9 +1126,20 @@ export function PosClient({
     if (!raw) return;
 
     const rawLower = raw.toLowerCase();
-    // Ưu tiên khớp chính xác mã vạch (Barcode) -> mã thuốc (code) -> kết quả lọc duy nhất
+    // Ưu tiên khớp chính xác mã vạch (gốc hoặc đơn vị quy đổi) -> mã thuốc (code) -> kết quả lọc duy nhất
+    const barcodeHit = barcodeMap.get(rawLower);
+    if (barcodeHit) {
+      addToCart(barcodeHit.med, {
+        unitName: barcodeHit.unitName,
+        conversionRate: barcodeHit.conversionRate,
+      });
+      setSearch("");
+      setDisplayLimit(POS_MEDICINE_PAGE_SIZE);
+      searchInputRef.current?.focus();
+      return;
+    }
+
     const target =
-      barcodeMap.get(rawLower) ??
       codeMap.get(rawLower) ??
       (filteredMedicines.length === 1 ? filteredMedicines[0] : null);
 
@@ -804,6 +1157,19 @@ export function PosClient({
   function preventEnterSubmit(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter") {
       e.preventDefault();
+    }
+  }
+
+  async function refreshCombos() {
+    try {
+      const res = await fetch("/api/combos", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.combos)) {
+        setCombos(data.combos);
+      }
+    } catch {
+      // Giữ nguyên danh sách hiện tại
     }
   }
 
@@ -896,17 +1262,36 @@ export function PosClient({
     }
 
     const normalizedCart = cart.map((item) => {
-      const draft = qtyDrafts[item.medicineId];
-      if (draft === undefined) return item;
       const med = medicineMap.get(item.medicineId);
+      const resolved = med
+        ? resolveCartUnit(med, item)
+        : {
+            unitName: item.unitName,
+            conversionRate: item.conversionRate ?? 1,
+          };
+      const draft = qtyDrafts[item.medicineId];
+      if (draft === undefined) {
+        return {
+          medicineId: item.medicineId,
+          quantity: item.quantity,
+          unitName: resolved.unitName,
+          conversionRate: resolved.conversionRate,
+        };
+      }
       const parsed = Number.parseInt(draft.trim(), 10);
+      const maxInputQty = med
+        ? Math.max(1, Math.floor(med.validStock / resolved.conversionRate))
+        : parsed;
       const safeQty =
         Number.isNaN(parsed) || parsed < 1
           ? 1
-          : med
-            ? Math.min(parsed, med.validStock)
-            : parsed;
-      return { ...item, quantity: safeQty };
+          : Math.min(parsed, maxInputQty);
+      return {
+        medicineId: item.medicineId,
+        quantity: safeQty,
+        unitName: resolved.unitName,
+        conversionRate: resolved.conversionRate,
+      };
     });
 
     if (Object.keys(qtyDrafts).length > 0) {
@@ -1016,6 +1401,77 @@ export function PosClient({
     }
   }
 
+  // Gom dòng in hóa đơn K80 theo đơn vị khách mua (kể cả khi FEFO trừ tách nhiều lô)
+  const printReceiptLines = useMemo(() => {
+    if (!viewingInvoice) return [];
+    const grouped = new Map<
+      string,
+      {
+        key: string;
+        medicineName: string;
+        medicineUnit: string;
+        unitName: string;
+        conversionRate: number;
+        unitPrice: number;
+        totalBaseQty: number;
+        subtotal: number;
+        batches: { batchNumber: string; expiryDate: string }[];
+      }
+    >();
+
+    for (const item of viewingInvoice.items) {
+      const uName = item.unitName || item.medicineUnit;
+      const rate = item.conversionRate || 1;
+      const key = `${item.medicineId}|${uName}|${rate}|${item.unitPrice}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.totalBaseQty += item.quantity;
+        existing.subtotal += item.subtotal;
+        if (!existing.batches.some((b) => b.batchNumber === item.batchNumber)) {
+          existing.batches.push({
+            batchNumber: item.batchNumber,
+            expiryDate: item.expiryDate,
+          });
+        }
+      } else {
+        grouped.set(key, {
+          key,
+          medicineName: item.medicineName,
+          medicineUnit: item.medicineUnit,
+          unitName: uName,
+          conversionRate: rate,
+          unitPrice: item.unitPrice,
+          totalBaseQty: item.quantity,
+          subtotal: item.subtotal,
+          batches: [
+            { batchNumber: item.batchNumber, expiryDate: item.expiryDate },
+          ],
+        });
+      }
+    }
+
+    return Array.from(grouped.values()).map((g) => {
+      const isWholeConverted =
+        g.conversionRate > 1 && g.totalBaseQty % g.conversionRate === 0;
+      const displayQty = isWholeConverted
+        ? g.totalBaseQty / g.conversionRate
+        : g.totalBaseQty;
+      const displayUnit = isWholeConverted ? g.unitName : g.medicineUnit;
+      const displayPrice = isWholeConverted
+        ? g.unitPrice
+        : g.totalBaseQty > 0
+          ? Math.round(g.subtotal / g.totalBaseQty)
+          : g.unitPrice;
+      return {
+        ...g,
+        isWholeConverted,
+        displayQty,
+        displayUnit,
+        displayPrice,
+      };
+    });
+  }, [viewingInvoice]);
+
   const selectedCustomerState: SelectedCustomerState = {
     customerId,
     customerName,
@@ -1044,19 +1500,33 @@ export function PosClient({
                   thanh toán
                 </span>
               </div>
-              <div className="relative mt-2">
-                <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-                <Input
-                  ref={searchInputRef}
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setDisplayLimit(POS_MEDICINE_PAGE_SIZE);
+              <div className="flex flex-col sm:flex-row gap-2 mt-2">
+                <div className="relative flex-1">
+                  <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Input
+                    ref={searchInputRef}
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setDisplayLimit(POS_MEDICINE_PAGE_SIZE);
+                    }}
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder="Quét mã vạch (Barcode), nhập mã thuốc, tên hoặc hoạt chất + Enter..."
+                    className="pl-9"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setComboDialogOpen(true);
+                    void refreshCombos();
                   }}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder="Quét mã vạch (Barcode), nhập mã thuốc, tên hoặc hoạt chất + Enter..."
-                  className="pl-9"
-                />
+                  className="shrink-0 gap-1.5 border border-primary/25 text-primary hover:bg-primary/10"
+                >
+                  <Package className="h-4 w-4" />
+                  Bán cắt liều (Combo)
+                </Button>
               </div>
             </CardHeader>
 
@@ -1069,7 +1539,7 @@ export function PosClient({
                 ) : (
                   <>
                     {visibleMedicines.map((med) => {
-                      const inCartQty = cartQtyMap.get(med.id) ?? 0;
+                      const inCartBaseQty = cartBaseQtyMap.get(med.id) ?? 0;
                       const nearestBatch = med.validBatches[0];
                       const isOutOfStock = med.validStock <= 0;
 
@@ -1091,9 +1561,9 @@ export function PosClient({
                                   {med.barcode}
                                 </span>
                               )}
-                              {inCartQty > 0 && (
+                              {inCartBaseQty > 0 && (
                                 <Badge variant="default">
-                                  Trong giỏ: {inCartQty}
+                                  Trong giỏ: {inCartBaseQty} {med.unit}
                                 </Badge>
                               )}
                             </div>
@@ -1104,6 +1574,16 @@ export function PosClient({
                               <span className="font-semibold text-foreground">
                                 {formatVND(med.sellPrice)} / {med.unit}
                               </span>
+                              {med.units && med.units.length > 0 && (
+                                <span className="text-[11px] text-primary/90">
+                                  {med.units
+                                    .map(
+                                      (u) =>
+                                        `${u.name}: ${formatVND(u.sellPrice)}`
+                                    )
+                                    .join(" • ")}
+                                </span>
+                              )}
                               {isOutOfStock ? (
                                 <Badge variant="destructive">Hết hàng</Badge>
                               ) : (
@@ -1129,8 +1609,10 @@ export function PosClient({
                           <Button
                             type="button"
                             size="sm"
-                            variant={inCartQty > 0 ? "secondary" : "outline"}
-                            disabled={isOutOfStock || inCartQty >= med.validStock}
+                            variant={inCartBaseQty > 0 ? "secondary" : "outline"}
+                            disabled={
+                              isOutOfStock || inCartBaseQty >= med.validStock
+                            }
                             onClick={() => addToCart(med)}
                             className="shrink-0"
                           >
@@ -1303,113 +1785,185 @@ export function PosClient({
                   </div>
                 ) : (
                   <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
-                    {cartDetails.map((line) => (
-                      <div
-                        key={line.medicine.id}
-                        className="rounded-lg border border-border bg-muted/20 p-3 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium leading-tight">
-                              {line.medicine.name}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              {formatVND(line.medicine.sellPrice)} /{" "}
-                              {line.medicine.unit} • Tồn:{" "}
-                              {line.medicine.validStock}
-                            </p>
-                          </div>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 text-red-600 hover:bg-red-50 shrink-0"
-                            onClick={() => removeFromCart(line.medicine.id)}
-                            aria-label="Xóa khỏi giỏ"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
+                    {cartDetails.map((line) => {
+                      const hasExtraUnits =
+                        line.medicine.units && line.medicine.units.length > 0;
+                      const unitChoices = hasExtraUnits
+                        ? [
+                            {
+                              name: line.medicine.unit,
+                              conversionRate: 1,
+                              sellPrice: line.medicine.sellPrice,
+                            },
+                            ...line.medicine.units.map((u) => ({
+                              name: u.name,
+                              conversionRate: u.conversionRate,
+                              sellPrice: u.sellPrice,
+                            })),
+                          ]
+                        : [];
 
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1">
+                      return (
+                        <div
+                          key={line.medicine.id}
+                          className="rounded-lg border border-border bg-muted/20 p-3 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium leading-tight">
+                                {line.medicine.name}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                {formatVND(line.unitSellPrice)} /{" "}
+                                {line.unitName} • Tồn:{" "}
+                                {line.medicine.validStock} {line.medicine.unit}
+                              </p>
+                            </div>
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="ghost"
                               size="icon"
-                              className="h-7 w-7"
-                              onClick={() =>
-                                updateCartQty(
-                                  line.medicine.id,
-                                  line.quantity - 1
-                                )
-                              }
+                              className="h-7 w-7 text-red-600 hover:bg-red-50 shrink-0"
+                              onClick={() => removeFromCart(line.medicine.id)}
+                              aria-label="Xóa khỏi giỏ"
                             >
-                              <Minus className="h-3.5 w-3.5" />
-                            </Button>
-                            <Input
-                              type="number"
-                              min={1}
-                              max={line.medicine.validStock}
-                              step={1}
-                              value={
-                                qtyDrafts[line.medicine.id] ??
-                                String(line.quantity)
-                              }
-                              onChange={(e) =>
-                                handleQtyInputChange(
-                                  line.medicine.id,
-                                  e.target.value
-                                )
-                              }
-                              onBlur={() =>
-                                handleQtyInputBlur(line.medicine.id)
-                              }
-                              onWheel={(e) => e.currentTarget.blur()}
-                              className="h-7 w-16 text-center px-1 text-xs"
-                            />
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="icon"
-                              className="h-7 w-7"
-                              disabled={
-                                line.quantity >= line.medicine.validStock
-                              }
-                              onClick={() =>
-                                updateCartQty(
-                                  line.medicine.id,
-                                  line.quantity + 1
-                                )
-                              }
-                            >
-                              <Plus className="h-3.5 w-3.5" />
+                              <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           </div>
 
-                          <span className="text-sm font-semibold">
-                            {formatVND(line.subtotal)}
-                          </span>
-                        </div>
+                          {/* Chọn nhanh đơn vị bán (nếu thuốc có đơn vị quy đổi) */}
+                          {hasExtraUnits && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {unitChoices.map((choice) => {
+                                const isActiveUnit =
+                                  choice.name.toLowerCase() ===
+                                  line.unitName.toLowerCase();
+                                const insufficientForOne =
+                                  line.medicine.validStock <
+                                  choice.conversionRate;
+                                return (
+                                  <button
+                                    key={choice.name}
+                                    type="button"
+                                    disabled={insufficientForOne}
+                                    onClick={() =>
+                                      updateCartUnit(
+                                        line.medicine.id,
+                                        choice.name
+                                      )
+                                    }
+                                    title={
+                                      insufficientForOne
+                                        ? `Không đủ tồn kho cho 1 ${choice.name} (cần ${choice.conversionRate} ${line.medicine.unit})`
+                                        : `${choice.name}: ${formatVND(choice.sellPrice)}${choice.conversionRate > 1 ? ` (= ${choice.conversionRate} ${line.medicine.unit})` : ""}`
+                                    }
+                                    className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                      isActiveUnit
+                                        ? "border-primary bg-primary text-primary-foreground"
+                                        : insufficientForOne
+                                          ? "border-border bg-muted/50 text-muted-foreground/50 cursor-not-allowed"
+                                          : "border-border bg-card text-foreground hover:bg-muted cursor-pointer"
+                                    }`}
+                                  >
+                                    {choice.name}
+                                    {choice.conversionRate > 1
+                                      ? ` (${choice.conversionRate})`
+                                      : ""}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
 
-                        {/* Xem trước phân bổ lô FEFO */}
-                        {line.stockError ? (
-                          <p className="text-xs text-red-600 font-medium">
-                            {line.stockError}
-                          </p>
-                        ) : (
-                          <div className="rounded bg-secondary/60 px-2 py-1 text-[11px] text-secondary-foreground">
-                            <span className="font-semibold">FEFO: </span>
-                            {line.fefoAllocations
-                              .map(
-                                (a) =>
-                                  `${a.batchNumber} (${a.quantity} ${line.medicine.unit} - HSD ${formatDate(a.expiryDate)})`
-                              )
-                              .join(" → ")}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                className="h-7 w-7"
+                                onClick={() =>
+                                  updateCartQty(
+                                    line.medicine.id,
+                                    line.quantity - 1
+                                  )
+                                }
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </Button>
+                              <Input
+                                type="number"
+                                min={1}
+                                max={Math.max(1, line.maxInputQty)}
+                                step={1}
+                                value={
+                                  qtyDrafts[line.medicine.id] ??
+                                  String(line.quantity)
+                                }
+                                onChange={(e) =>
+                                  handleQtyInputChange(
+                                    line.medicine.id,
+                                    e.target.value
+                                  )
+                                }
+                                onBlur={() =>
+                                  handleQtyInputBlur(line.medicine.id)
+                                }
+                                onWheel={(e) => e.currentTarget.blur()}
+                                className="h-7 w-16 text-center px-1 text-xs"
+                              />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                className="h-7 w-7"
+                                disabled={line.quantity >= line.maxInputQty}
+                                onClick={() =>
+                                  updateCartQty(
+                                    line.medicine.id,
+                                    line.quantity + 1
+                                  )
+                                }
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </Button>
+                              <span className="text-[11px] text-muted-foreground ml-1">
+                                {line.unitName}
+                              </span>
+                            </div>
+
+                            <span className="text-sm font-semibold">
+                              {formatVND(line.subtotal)}
+                            </span>
                           </div>
-                        )}
-                      </div>
-                    ))}
+
+                          {line.conversionRate > 1 && (
+                            <p className="text-[11px] text-emerald-700 font-medium">
+                              Quy đổi trừ kho: {line.quantity} {line.unitName} ={" "}
+                              {line.baseQty.toLocaleString("vi-VN")}{" "}
+                              {line.medicine.unit}
+                            </p>
+                          )}
+
+                          {/* Xem trước phân bổ lô FEFO */}
+                          {line.stockError ? (
+                            <p className="text-xs text-red-600 font-medium">
+                              {line.stockError}
+                            </p>
+                          ) : (
+                            <div className="rounded bg-secondary/60 px-2 py-1 text-[11px] text-secondary-foreground">
+                              <span className="font-semibold">FEFO: </span>
+                              {line.fefoAllocations
+                                .map(
+                                  (a) =>
+                                    `${a.batchNumber} (${a.quantity} ${line.medicine.unit} - HSD ${formatDate(a.expiryDate)})`
+                                )
+                                .join(" → ")}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1939,25 +2493,38 @@ export function PosClient({
               </tr>
             </thead>
             <tbody>
-              {viewingInvoice.items.map((item) => (
+              {printReceiptLines.map((line) => (
                 <tr
-                  key={item.id}
+                  key={line.key}
                   className="border-b border-dashed border-black/40"
                 >
                   <td className="py-1 pr-2 align-top">
-                    <div className="font-medium">{item.medicineName}</div>
+                    <div className="font-medium">{line.medicineName}</div>
                     <div className="text-[10px]">
-                      Lô: {item.batchNumber} • HSD: {formatDate(item.expiryDate)}
+                      {line.displayQty} {line.displayUnit} x{" "}
+                      {line.displayPrice.toLocaleString("vi-VN")}đ
+                      {line.isWholeConverted
+                        ? ` (${line.totalBaseQty} ${line.medicineUnit})`
+                        : ""}
+                    </div>
+                    <div className="text-[9px]">
+                      Lô:{" "}
+                      {line.batches
+                        .map(
+                          (b) =>
+                            `${b.batchNumber} (HSD ${formatDate(b.expiryDate)})`
+                        )
+                        .join(", ")}
                     </div>
                   </td>
                   <td className="py-1 px-1 text-right align-top whitespace-nowrap">
-                    {item.quantity} {item.medicineUnit}
+                    {line.displayQty} {line.displayUnit}
                   </td>
                   <td className="py-1 px-1 text-right align-top whitespace-nowrap">
-                    {item.unitPrice.toLocaleString("vi-VN")}
+                    {line.displayPrice.toLocaleString("vi-VN")}
                   </td>
                   <td className="py-1 pl-1 text-right align-top font-medium whitespace-nowrap">
-                    {item.subtotal.toLocaleString("vi-VN")}
+                    {line.subtotal.toLocaleString("vi-VN")}
                   </td>
                 </tr>
               ))}
@@ -2084,32 +2651,66 @@ export function PosClient({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {viewingInvoice?.items.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell>
-                      <div className="text-xs font-medium">
-                        {item.medicineName}
-                      </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {formatVND(item.unitPrice)} / {item.medicineUnit}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="font-mono font-medium">
-                        {item.batchNumber}
-                      </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        HSD: {formatDate(item.expiryDate)}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right text-xs whitespace-nowrap">
-                      {item.quantity} {item.medicineUnit}
-                    </TableCell>
-                    <TableCell className="text-right text-xs font-medium whitespace-nowrap">
-                      {formatVND(item.subtotal)}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {viewingInvoice?.items.map((item) => {
+                  const isConverted = (item.conversionRate ?? 1) > 1;
+                  const soldUnitLabel = item.unitName || item.medicineUnit;
+                  const wholeInputQty =
+                    isConverted &&
+                    item.inputQuantity &&
+                    item.inputQuantity > 0
+                      ? item.inputQuantity
+                      : null;
+
+                  return (
+                    <TableRow key={item.id}>
+                      <TableCell>
+                        <div className="text-xs font-medium">
+                          {item.medicineName}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {formatVND(item.unitPrice)} / {soldUnitLabel}
+                          {isConverted
+                            ? ` (1 ${soldUnitLabel} = ${item.conversionRate} ${item.medicineUnit})`
+                            : ""}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        <div className="font-mono font-medium">
+                          {item.batchNumber}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          HSD: {formatDate(item.expiryDate)}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right text-xs whitespace-nowrap">
+                        {wholeInputQty ? (
+                          <div>
+                            <div className="font-medium">
+                              {wholeInputQty} {soldUnitLabel}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              = {item.quantity} {item.medicineUnit}
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <div>
+                              {item.quantity} {item.medicineUnit}
+                            </div>
+                            {isConverted && (
+                              <div className="text-[10px] text-muted-foreground">
+                                Bán theo {soldUnitLabel}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right text-xs font-medium whitespace-nowrap">
+                        {formatVND(item.subtotal)}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
@@ -2205,6 +2806,17 @@ export function PosClient({
           </div>
         </DialogFooter>
       </Dialog>
+
+      {/* Dialog Chọn Đơn liều mẫu / Bán cắt liều (Combo) */}
+      <ComboPickerDialog
+        open={comboDialogOpen}
+        onOpenChange={setComboDialogOpen}
+        combos={combos}
+        medicineMap={medicineMap}
+        cartBaseQtyMap={cartBaseQtyMap}
+        isAdmin={isAdmin}
+        onApplyCombo={handleApplyCombo}
+      />
 
       {/* Dialog Xác nhận Hủy hóa đơn (chỉ ADMIN) */}
       <Dialog

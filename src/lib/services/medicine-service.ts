@@ -39,6 +39,7 @@ export async function getMedicinesWithStock(params?: {
             { barcode: { contains: q, mode: "insensitive" } },
             { name: { contains: q, mode: "insensitive" } },
             { activeIngredient: { contains: q, mode: "insensitive" } },
+            { units: { some: { barcode: { contains: q, mode: "insensitive" } } } },
           ],
         }
       : {}),
@@ -48,6 +49,9 @@ export async function getMedicinesWithStock(params?: {
     prisma.medicine.findMany({
       where,
       include: {
+        units: {
+          orderBy: [{ conversionRate: "asc" }, { name: "asc" }],
+        },
         // Chỉ tải các lô còn tồn kho để tiết kiệm băng thông & RAM trên Neon
         batches: {
           where: { remainingQty: { gt: 0 } },
@@ -124,6 +128,13 @@ export async function getMedicinesWithStock(params?: {
       name: med.name,
       activeIngredient: med.activeIngredient,
       unit: med.unit,
+      units: med.units.map((u) => ({
+        id: u.id,
+        name: u.name,
+        conversionRate: u.conversionRate,
+        sellPrice: u.sellPrice,
+        barcode: u.barcode ?? null,
+      })),
       ...(includeImportPrice ? { importPrice: med.importPrice } : {}),
       sellPrice: med.sellPrice,
       minStock: med.minStock,

@@ -29,25 +29,27 @@ model Medicine {
   saleItems        SaleItem[]
   stockLogs        StockTransaction[]
   auditItems       InventoryAuditItem[]
+  comboItems       DoseComboItem[]
 
   @@index([name])
   @@index([isActive])
 }
 
-/// 1b. Đơn vị quy đổi mở rộng (dự phòng cho giai đoạn mở rộng đa đơn vị tính: Hộp -> Vỉ -> Viên)
+/// 1b. Đơn vị quy đổi mở rộng (Hộp -> Vỉ -> Viên; luôn quy đổi về đơn vị cơ bản nhỏ nhất Medicine.unit)
 model MedicineUnit {
-  id               String   @id @default(cuid())
-  medicineId       String
-  unitName         String   // Tên đơn vị quy đổi (VD: "Hộp", "Vỉ")
-  conversionFactor Int      // Số đơn vị chuẩn trong 1 đơn vị này (VD: 1 Hộp = 100 Viên)
-  sellPrice        Int?     // Giá bán riêng cho đơn vị quy đổi (nếu khác giá chuẩn * hệ số)
-  isDefaultImport  Boolean  @default(false)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id             String   @id @default(cuid())
+  medicineId     String
+  name           String   // Tên đơn vị quy đổi (VD: "Vỉ", "Hộp")
+  conversionRate Int      // Số đơn vị gốc tương ứng (VD: 1 Vỉ = 10 Viên, > 1)
+  sellPrice      Int      // Giá bán niêm yết cho đơn vị quy đổi này (VNĐ)
+  barcode        String?  @unique // Mã vạch riêng cho đơn vị quy đổi (tùy chọn)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  medicine         Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  medicine       Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
 
-  @@unique([medicineId, unitName])
+  @@unique([medicineId, name])
+  @@index([medicineId])
 }
 
 /// 2. Nhà cung cấp
@@ -114,19 +116,22 @@ model ImportReceipt {
 
 /// 5. Chi tiết phiếu nhập kho
 model ImportItem {
-  id          String        @id @default(cuid())
-  receiptId   String
-  medicineId  String
-  batchId     String
-  batchNumber String
-  expiryDate  DateTime
-  quantity    Int
-  unitPrice   Int           // Giá nhập tại thời điểm lập phiếu
-  subtotal    BigInt        // quantity * unitPrice
+  id             String        @id @default(cuid())
+  receiptId      String
+  medicineId     String
+  batchId        String
+  batchNumber    String
+  expiryDate     DateTime
+  quantity       Int           // SL quy đổi theo đơn vị cơ bản nhỏ nhất (inputQuantity * conversionRate)
+  unitPrice      Int           // Giá nhập quy đổi theo đơn vị cơ bản (VNĐ)
+  subtotal       BigInt        // Tổng tiền thực nhập của dòng (VNĐ)
+  unitName       String?       // Tên đơn vị đã chọn lúc nhập (VD: "Hộp", "Vỉ")
+  conversionRate Int           @default(1) // Hệ số quy đổi về đơn vị gốc
+  inputQuantity  Int?          // Số lượng theo đơn vị đã chọn lúc nhập
 
-  receipt     ImportReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
-  medicine    Medicine      @relation(fields: [medicineId], references: [id])
-  batch       MedicineBatch @relation(fields: [batchId], references: [id])
+  receipt        ImportReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  medicine       Medicine      @relation(fields: [medicineId], references: [id])
+  batch          MedicineBatch @relation(fields: [batchId], references: [id])
 
   @@index([receiptId])
   @@index([medicineId])
@@ -177,18 +182,21 @@ model SaleInvoice {
 
 /// 7. Chi tiết hóa đơn bán (truy vết chính xác từng lô đã xuất theo FEFO)
 model SaleItem {
-  id         String        @id @default(cuid())
-  invoiceId  String
-  medicineId String
-  batchId    String
-  quantity   Int           // SL trừ từ lô này
-  unitPrice  Int           // Giá bán tại thời điểm xuất
-  unitCost   Int           @default(0) // Giá vốn của lô tại thời điểm xuất (VNĐ)
-  subtotal   BigInt        // quantity * unitPrice
+  id             String        @id @default(cuid())
+  invoiceId      String
+  medicineId     String
+  batchId        String
+  quantity       Int           // SL trừ từ lô này (LUÔN theo đơn vị cơ bản nhỏ nhất)
+  unitPrice      Int           // Giá bán theo đơn vị đã chọn lúc bán (VNĐ)
+  unitCost       Int           @default(0) // Giá vốn của lô tại thời điểm xuất theo đơn vị gốc (VNĐ)
+  subtotal       BigInt        // Thành tiền của dòng bán (VNĐ)
+  unitName       String?       // Tên đơn vị đã chọn lúc bán (VD: "Vỉ", "Hộp")
+  conversionRate Int           @default(1) // Hệ số quy đổi về đơn vị gốc
+  inputQuantity  Int?          // Số lượng theo đơn vị đã chọn lúc bán
 
-  invoice    SaleInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  medicine   Medicine      @relation(fields: [medicineId], references: [id])
-  batch      MedicineBatch @relation(fields: [batchId], references: [id])
+  invoice        SaleInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  medicine       Medicine      @relation(fields: [medicineId], references: [id])
+  batch          MedicineBatch @relation(fields: [batchId], references: [id])
 
   @@index([invoiceId])
   @@index([medicineId])
@@ -327,4 +335,36 @@ model Customer {
   invoices  SaleInvoice[]
 
   @@index([name])
+}
+
+/// 15. Đơn liều mẫu / Bán cắt liều (Combo 1 liều / 1 ngày)
+model DoseCombo {
+  id          String          @id @default(cuid())
+  name        String          // Tên đơn liều mẫu (VD: "Liều cảm cúm người lớn")
+  description String?         // Hướng dẫn uống / cách dùng
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  items       DoseComboItem[]
+
+  @@index([isActive])
+  @@index([name])
+}
+
+/// 16. Chi tiết từng thuốc trong Đơn liều mẫu (cho 1 liều / 1 ngày)
+model DoseComboItem {
+  id             String    @id @default(cuid())
+  comboId        String
+  medicineId     String
+  quantity       Int       // Số lượng theo đơn vị gốc cho 1 liều / 1 ngày
+  unitName       String?   // Tên đơn vị quy đổi (nếu chọn theo đơn vị quy đổi)
+  conversionRate Int       @default(1)
+
+  combo          DoseCombo @relation(fields: [comboId], references: [id], onDelete: Cascade)
+  medicine       Medicine  @relation(fields: [medicineId], references: [id])
+
+  @@unique([comboId, medicineId])
+  @@index([comboId])
+  @@index([medicineId])
 }

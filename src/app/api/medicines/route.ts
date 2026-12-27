@@ -49,30 +49,58 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const { units, ...medicineData } = parsed.data;
+
     const existing = await prisma.medicine.findUnique({
-      where: { code: parsed.data.code },
+      where: { code: medicineData.code },
     });
 
     if (existing) {
       return NextResponse.json(
         {
           error: existing.isActive
-            ? `Mã thuốc "${parsed.data.code}" đã tồn tại trong danh mục.`
-            : `Mã thuốc "${parsed.data.code}" đã từng được sử dụng trước đây. Vui lòng chọn mã thuốc khác.`,
+            ? `Mã thuốc "${medicineData.code}" đã tồn tại trong danh mục.`
+            : `Mã thuốc "${medicineData.code}" đã từng được sử dụng trước đây. Vui lòng chọn mã thuốc khác.`,
         },
         { status: 409 }
       );
     }
 
-    if (parsed.data.barcode) {
-      const existingBarcode = await prisma.medicine.findUnique({
-        where: { barcode: parsed.data.barcode },
-        select: { id: true, code: true, name: true },
-      });
-      if (existingBarcode) {
+    // Kiểm tra trùng mã vạch trên cả Medicine và MedicineUnit
+    const allBarcodes = [
+      ...(medicineData.barcode ? [medicineData.barcode] : []),
+      ...units.map((u) => u.barcode).filter((b): b is string => Boolean(b)),
+    ];
+
+    if (allBarcodes.length > 0) {
+      const [conflictMed, conflictUnit] = await Promise.all([
+        prisma.medicine.findFirst({
+          where: { barcode: { in: allBarcodes } },
+          select: { code: true, name: true, barcode: true },
+        }),
+        prisma.medicineUnit.findFirst({
+          where: { barcode: { in: allBarcodes } },
+          select: {
+            barcode: true,
+            name: true,
+            medicine: { select: { code: true, name: true } },
+          },
+        }),
+      ]);
+
+      if (conflictMed) {
         return NextResponse.json(
           {
-            error: `Mã vạch "${parsed.data.barcode}" đã được gán cho thuốc "${existingBarcode.name}" (${existingBarcode.code}).`,
+            error: `Mã vạch "${conflictMed.barcode}" đã được gán cho thuốc "${conflictMed.name}" (${conflictMed.code}).`,
+          },
+          { status: 409 }
+        );
+      }
+
+      if (conflictUnit) {
+        return NextResponse.json(
+          {
+            error: `Mã vạch "${conflictUnit.barcode}" đã được gán cho đơn vị "${conflictUnit.name}" của thuốc "${conflictUnit.medicine.name}" (${conflictUnit.medicine.code}).`,
           },
           { status: 409 }
         );
@@ -80,7 +108,26 @@ export async function POST(request: NextRequest) {
     }
 
     const created = await prisma.medicine.create({
-      data: parsed.data,
+      data: {
+        ...medicineData,
+        ...(units.length > 0
+          ? {
+              units: {
+                create: units.map((u) => ({
+                  name: u.name,
+                  conversionRate: u.conversionRate,
+                  sellPrice: u.sellPrice,
+                  barcode: u.barcode ?? null,
+                })),
+              },
+            }
+          : {}),
+      },
+      include: {
+        units: {
+          orderBy: [{ conversionRate: "asc" }, { name: "asc" }],
+        },
+      },
     });
 
     return NextResponse.json({ medicine: created }, { status: 201 });

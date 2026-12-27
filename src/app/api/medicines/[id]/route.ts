@@ -17,6 +17,9 @@ export async function GET(
     const medicine = await prisma.medicine.findFirst({
       where: { id, isActive: true },
       include: {
+        units: {
+          orderBy: [{ conversionRate: "asc" }, { name: "asc" }],
+        },
         batches: {
           orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
         },
@@ -74,6 +77,8 @@ export async function PATCH(
       );
     }
 
+    const { units, ...medicineData } = parsed.data;
+
     const existing = await prisma.medicine.findFirst({
       where: { id, isActive: true },
     });
@@ -85,35 +90,67 @@ export async function PATCH(
       );
     }
 
-    if (parsed.data.code !== existing.code) {
+    if (medicineData.code !== existing.code) {
       const duplicate = await prisma.medicine.findUnique({
-        where: { code: parsed.data.code },
+        where: { code: medicineData.code },
       });
       if (duplicate) {
         return NextResponse.json(
-          { error: `Mã thuốc "${parsed.data.code}" đã được sử dụng.` },
+          { error: `Mã thuốc "${medicineData.code}" đã được sử dụng.` },
           { status: 409 }
         );
       }
     }
 
-    if (parsed.data.barcode && parsed.data.barcode !== existing.barcode) {
-      const duplicateBarcode = await prisma.medicine.findUnique({
-        where: { barcode: parsed.data.barcode },
-        select: { id: true, code: true, name: true },
-      });
-      if (duplicateBarcode && duplicateBarcode.id !== id) {
+    // Kiểm tra trùng mã vạch trên các thuốc khác và đơn vị quy đổi của các thuốc khác
+    const allBarcodes = [
+      ...(medicineData.barcode ? [medicineData.barcode] : []),
+      ...units.map((u) => u.barcode).filter((b): b is string => Boolean(b)),
+    ];
+
+    if (allBarcodes.length > 0) {
+      const [conflictMed, conflictUnit] = await Promise.all([
+        prisma.medicine.findFirst({
+          where: {
+            id: { not: id },
+            barcode: { in: allBarcodes },
+          },
+          select: { code: true, name: true, barcode: true },
+        }),
+        prisma.medicineUnit.findFirst({
+          where: {
+            medicineId: { not: id },
+            barcode: { in: allBarcodes },
+          },
+          select: {
+            barcode: true,
+            name: true,
+            medicine: { select: { code: true, name: true } },
+          },
+        }),
+      ]);
+
+      if (conflictMed) {
         return NextResponse.json(
           {
-            error: `Mã vạch "${parsed.data.barcode}" đã được gán cho thuốc "${duplicateBarcode.name}" (${duplicateBarcode.code}).`,
+            error: `Mã vạch "${conflictMed.barcode}" đã được gán cho thuốc "${conflictMed.name}" (${conflictMed.code}).`,
+          },
+          { status: 409 }
+        );
+      }
+
+      if (conflictUnit) {
+        return NextResponse.json(
+          {
+            error: `Mã vạch "${conflictUnit.barcode}" đã được gán cho đơn vị "${conflictUnit.name}" của thuốc "${conflictUnit.medicine.name}" (${conflictUnit.medicine.code}).`,
           },
           { status: 409 }
         );
       }
     }
 
-    // Chặn đổi đơn vị tính (unit) nếu thuốc đã có lô hàng hoặc giao dịch phát sinh
-    if (parsed.data.unit !== existing.unit) {
+    // Chặn đổi đơn vị cơ bản (unit) nếu thuốc đã có lô hàng hoặc giao dịch phát sinh
+    if (medicineData.unit !== existing.unit) {
       const [batchCount, txCount] = await Promise.all([
         prisma.medicineBatch.count({ where: { medicineId: id } }),
         prisma.stockTransaction.count({ where: { medicineId: id } }),
@@ -122,16 +159,40 @@ export async function PATCH(
         return NextResponse.json(
           {
             error:
-              "Không thể thay đổi đơn vị tính của thuốc đã có lô hàng hoặc giao dịch phát sinh để tránh lệch sổ sách hóa đơn cũ.",
+              "Không thể thay đổi đơn vị cơ bản của thuốc đã có lô hàng hoặc giao dịch phát sinh để tránh lệch sổ sách hóa đơn cũ.",
           },
           { status: 409 }
         );
       }
     }
 
-    const updated = await prisma.medicine.update({
-      where: { id },
-      data: parsed.data,
+    const updated = await prisma.$transaction(async (tx) => {
+      // Xóa đơn vị quy đổi cũ trước để tránh xung đột unique (medicineId, name) hoặc barcode khi sửa
+      await tx.medicineUnit.deleteMany({ where: { medicineId: id } });
+
+      return tx.medicine.update({
+        where: { id },
+        data: {
+          ...medicineData,
+          ...(units.length > 0
+            ? {
+                units: {
+                  create: units.map((u) => ({
+                    name: u.name,
+                    conversionRate: u.conversionRate,
+                    sellPrice: u.sellPrice,
+                    barcode: u.barcode ?? null,
+                  })),
+                },
+              }
+            : {}),
+        },
+        include: {
+          units: {
+            orderBy: [{ conversionRate: "asc" }, { name: "asc" }],
+          },
+        },
+      });
     });
 
     return NextResponse.json({ medicine: updated });

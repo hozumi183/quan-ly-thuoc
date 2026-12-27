@@ -57,6 +57,8 @@ interface ImportsClientProps {
 interface DraftImportRow {
   key: string;
   medicineId: string;
+  unitName: string;
+  conversionRate: number;
   batchNumber: string;
   expiryDate: string;
   quantity: string;
@@ -67,6 +69,8 @@ function createEmptyRow(): DraftImportRow {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     medicineId: "",
+    unitName: "",
+    conversionRate: 1,
     batchNumber: "",
     expiryDate: "",
     quantity: "10",
@@ -158,8 +162,39 @@ export function ImportsClient({
     const med = medicineMap.get(medicineId);
     updateRow(key, {
       medicineId,
+      unitName: med?.unit ?? "",
+      conversionRate: 1,
       unitPrice: med ? String(med.importPrice) : "0",
     });
+  }
+
+  function handleUnitChange(key: string, nextUnitName: string) {
+    setRows((prev) =>
+      prev.map((row) => {
+        if (row.key !== key) return row;
+        const med = medicineMap.get(row.medicineId);
+        if (!med) return row;
+
+        const oldRate = row.conversionRate || 1;
+        const matchedUnit = (med.units ?? []).find(
+          (u) => u.name === nextUnitName
+        );
+        const newRate = matchedUnit ? matchedUnit.conversionRate : 1;
+        const resolvedName = matchedUnit ? matchedUnit.name : med.unit;
+        const currentPrice = Number(row.unitPrice || 0);
+        const nextPrice =
+          currentPrice > 0
+            ? Math.round((currentPrice / oldRate) * newRate)
+            : med.importPrice * newRate;
+
+        return {
+          ...row,
+          unitName: resolvedName,
+          conversionRate: newRate,
+          unitPrice: String(nextPrice),
+        };
+      })
+    );
   }
 
   function addRow() {
@@ -172,16 +207,38 @@ export function ImportsClient({
     const raw = barcodeScan.trim().toLowerCase();
     if (!raw) return;
 
-    const matched = medicines.find(
-      (m) =>
+    let matched: MedicineOptionDTO | undefined;
+    let matchedUnitName = "";
+    let matchedRate = 1;
+
+    for (const m of medicines) {
+      if (
         (m.barcode && m.barcode.toLowerCase() === raw) ||
         m.code.toLowerCase() === raw
-    );
+      ) {
+        matched = m;
+        matchedUnitName = m.unit;
+        matchedRate = 1;
+        break;
+      }
+      const unitMatch = (m.units ?? []).find(
+        (u) => u.barcode && u.barcode.toLowerCase() === raw
+      );
+      if (unitMatch) {
+        matched = m;
+        matchedUnitName = unitMatch.name;
+        matchedRate = unitMatch.conversionRate;
+        break;
+      }
+    }
 
     if (!matched) {
       toast.error(`Không tìm thấy thuốc khớp mã vạch / mã "${barcodeScan.trim()}".`);
       return;
     }
+
+    const picked = matched;
+    const suggestedPrice = picked.importPrice * matchedRate;
 
     setRows((prev) => {
       const emptyIdx = prev.findIndex((r) => !r.medicineId);
@@ -190,8 +247,10 @@ export function ImportsClient({
           idx === emptyIdx
             ? {
                 ...r,
-                medicineId: matched.id,
-                unitPrice: String(matched.importPrice),
+                medicineId: picked.id,
+                unitName: matchedUnitName,
+                conversionRate: matchedRate,
+                unitPrice: String(suggestedPrice),
               }
             : r
         );
@@ -200,13 +259,17 @@ export function ImportsClient({
         ...prev,
         {
           ...createEmptyRow(),
-          medicineId: matched.id,
-          unitPrice: String(matched.importPrice),
+          medicineId: picked.id,
+          unitName: matchedUnitName,
+          conversionRate: matchedRate,
+          unitPrice: String(suggestedPrice),
         },
       ];
     });
     setBarcodeScan("");
-    toast.success(`Đã chọn "${matched.name}" (${matched.code}) vào phiếu nhập.`);
+    toast.success(
+      `Đã chọn "${picked.name}" (${matchedUnitName}${matchedRate > 1 ? ` = ${matchedRate} ${picked.unit}` : ""}) vào phiếu nhập.`
+    );
   }
 
   function removeRow(key: string) {
@@ -269,6 +332,8 @@ export function ImportsClient({
             expiryDate: r.expiryDate,
             quantity: Number(r.quantity),
             unitPrice: Number(r.unitPrice || 0),
+            unitName: r.unitName || undefined,
+            conversionRate: r.conversionRate || 1,
           })),
         }),
       });
@@ -379,24 +444,30 @@ export function ImportsClient({
                   <TableHeader>
                     <TableRow>
                       <TableHead className="min-w-[220px]">Thuốc *</TableHead>
-                      <TableHead className="min-w-[130px]">Số lô *</TableHead>
-                      <TableHead className="min-w-[145px]">Hạn sử dụng *</TableHead>
-                      <TableHead className="w-[100px]">Số lượng *</TableHead>
+                      <TableHead className="min-w-[120px]">Đơn vị *</TableHead>
+                      <TableHead className="min-w-[125px]">Số lô *</TableHead>
+                      <TableHead className="min-w-[140px]">Hạn sử dụng *</TableHead>
+                      <TableHead className="w-[95px]">Số lượng *</TableHead>
                       <TableHead className="min-w-[130px]">Giá nhập (VNĐ) *</TableHead>
                       <TableHead className="text-right min-w-[120px]">Thành tiền</TableHead>
-                      <TableHead className="w-[48px]"></TableHead>
+                      <TableHead className="w-[44px]"></TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {rows.map((row) => {
                       const med = medicineMap.get(row.medicineId);
-                      const subtotal =
-                        (Number(row.quantity) || 0) *
-                        (Number(row.unitPrice) || 0);
+                      const qtyNum = Number(row.quantity) || 0;
+                      const priceNum = Number(row.unitPrice) || 0;
+                      const subtotal = qtyNum * priceNum;
+                      const rate = row.conversionRate || 1;
+                      const baseQty = qtyNum * rate;
+                      const baseImportPrice =
+                        rate > 0 ? Math.round(priceNum / rate) : priceNum;
+                      const unitOptions = med ? med.units ?? [] : [];
 
                       return (
                         <TableRow key={row.key}>
-                          <TableCell className="min-w-[240px]">
+                          <TableCell className="min-w-[240px] align-top">
                             <MedicineCombobox
                               medicines={medicines}
                               value={row.medicineId}
@@ -409,8 +480,43 @@ export function ImportsClient({
                                 {med.activeIngredient}
                               </p>
                             )}
+                            {med && rate > 1 && qtyNum > 0 && (
+                              <p className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5 mt-1.5 inline-block">
+                                Quy đổi: {baseQty.toLocaleString("vi-VN")}{" "}
+                                {med.unit} — Giá vốn:{" "}
+                                {formatVND(baseImportPrice)}/{med.unit}
+                              </p>
+                            )}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="align-top">
+                            {!med ? (
+                              <span className="text-xs text-muted-foreground">
+                                —
+                              </span>
+                            ) : unitOptions.length > 0 ? (
+                              <select
+                                value={row.unitName || med.unit}
+                                onChange={(e) =>
+                                  handleUnitChange(row.key, e.target.value)
+                                }
+                                className="flex h-9 w-full rounded-md border border-input bg-card px-2 py-1 text-xs shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <option value={med.unit}>
+                                  {med.unit} (gốc)
+                                </option>
+                                {unitOptions.map((u) => (
+                                  <option key={u.id} value={u.name}>
+                                    {u.name} (x{u.conversionRate})
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <div className="h-9 flex items-center text-xs font-medium text-muted-foreground px-1">
+                                {med.unit}
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className="align-top">
                             <Input
                               value={row.batchNumber}
                               onChange={(e) =>
@@ -422,7 +528,7 @@ export function ImportsClient({
                               required
                             />
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="align-top">
                             <Input
                               type="date"
                               value={row.expiryDate}
@@ -434,7 +540,7 @@ export function ImportsClient({
                               required
                             />
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="align-top">
                             <Input
                               type="number"
                               min={1}
@@ -447,7 +553,7 @@ export function ImportsClient({
                               required
                             />
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="align-top">
                             <CurrencyInput
                               value={row.unitPrice}
                               onValueChange={(val) =>
@@ -458,10 +564,10 @@ export function ImportsClient({
                               required
                             />
                           </TableCell>
-                          <TableCell className="text-right font-medium text-sm whitespace-nowrap">
+                          <TableCell className="text-right font-medium text-sm whitespace-nowrap align-top pt-3.5">
                             {formatVND(subtotal)}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="align-top">
                             <Button
                               type="button"
                               variant="ghost"
@@ -663,7 +769,30 @@ export function ImportsClient({
                       </div>
                     </TableCell>
                     <TableCell className="text-right text-xs whitespace-nowrap">
-                      {item.quantity} {item.medicineUnit}
+                      {item.conversionRate > 1 &&
+                      item.inputQuantity &&
+                      item.unitName ? (
+                        <div>
+                          <div className="font-medium">
+                            {item.inputQuantity} {item.unitName}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            = {item.quantity.toLocaleString("vi-VN")}{" "}
+                            {item.medicineUnit} (
+                            {formatVND(item.unitPrice)}/{item.medicineUnit})
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <div>
+                            {item.quantity.toLocaleString("vi-VN")}{" "}
+                            {item.medicineUnit}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {formatVND(item.unitPrice)}/{item.medicineUnit}
+                          </div>
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="text-right text-xs font-medium whitespace-nowrap">
                       {formatVND(item.subtotal)}

@@ -128,8 +128,11 @@ export function MedicinesClient({
         }
       }
       if (!nq) return true;
+      const unitBarcodes = (m.units ?? [])
+        .map((u) => u.barcode ?? "")
+        .join(" ");
       return normalizeVietnamese(
-        `${m.code} ${m.barcode ?? ""} ${m.name} ${m.activeIngredient}`
+        `${m.code} ${m.barcode ?? ""} ${unitBarcodes} ${m.name} ${m.activeIngredient}`
       ).includes(nq);
     });
   }, [medicines, search, statusFilter]);
@@ -312,7 +315,22 @@ export function MedicinesClient({
                         {med.activeIngredient}
                       </div>
                     </TableCell>
-                    <TableCell className="text-xs">{med.unit}</TableCell>
+                    <TableCell className="text-xs">
+                      <div className="font-medium">{med.unit}</div>
+                      {med.units && med.units.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {med.units.map((u) => (
+                            <span
+                              key={u.id}
+                              className="inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground whitespace-nowrap"
+                              title={`1 ${u.name} = ${u.conversionRate} ${med.unit} • Giá bán: ${formatVND(u.sellPrice)}`}
+                            >
+                              1 {u.name} = {u.conversionRate}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </TableCell>
                     {isAdmin && (
                       <TableCell className="text-right text-xs whitespace-nowrap">
                         {formatVND(med.importPrice ?? 0)}

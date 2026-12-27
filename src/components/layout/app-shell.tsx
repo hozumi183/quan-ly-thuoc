@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   Pill,
+  Package,
   PackagePlus,
   ClipboardCheck,
   ShoppingCart,
@@ -44,6 +45,11 @@ const NAV_ITEMS: NavItem[] = [
     href: "/medicines",
     label: "Danh mục thuốc",
     icon: Pill,
+  },
+  {
+    href: "/combos",
+    label: "Đơn liều mẫu",
+    icon: Package,
   },
   {
     href: "/imports",

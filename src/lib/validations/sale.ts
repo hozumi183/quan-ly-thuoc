@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { MedicineUnitDTO } from "@/lib/validations/medicine";
 
 export const PAYMENT_METHODS = ["CASH", "TRANSFER"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -21,6 +22,18 @@ export const saleItemInputSchema = z.object({
     .int("Số lượng bán phải là số nguyên")
     .min(1, "Số lượng bán phải lớn hơn 0")
     .max(1_000_000, "Số lượng bán tối đa 1.000.000"),
+  unitName: z
+    .string()
+    .trim()
+    .max(30, "Tên đơn vị bán quá dài")
+    .optional()
+    .nullable(),
+  conversionRate: z.coerce
+    .number()
+    .int("Hệ số quy đổi phải là số nguyên")
+    .min(1, "Hệ số quy đổi phải >= 1")
+    .max(100_000, "Hệ số quy đổi quá lớn")
+    .optional(),
 });
 
 export const createSaleInvoiceSchema = z.object({
@@ -85,6 +98,7 @@ export interface PosMedicineDTO {
   name: string;
   activeIngredient: string;
   unit: string;
+  units: MedicineUnitDTO[];
   sellPrice: number;
   minStock: number;
   validStock: number;
@@ -105,6 +119,9 @@ export interface SaleInvoiceItemDTO {
   unitPrice: number;
   unitCost?: number;
   subtotal: number;
+  unitName?: string | null;
+  conversionRate: number;
+  inputQuantity?: number | null;
 }
 
 export interface SaleInvoiceDTO {

@@ -26,14 +26,29 @@ export async function createSaleInvoice(
   const todayExpiry = getTodayDateOnlyUtc(now);
   const dateKey = formatDateKeyVn(now);
 
-  // Gộp các dòng trùng medicineId để kiểm tra tồn kho chính xác tuyệt đối
-  const qtyByMedicine = new Map<string, number>();
+  // Gom các dòng trùng (medicineId, unitName) trong cùng hóa đơn
+  const mergedInputMap = new Map<
+    string,
+    { medicineId: string; unitName: string | null; inputQuantity: number }
+  >();
   for (const item of input.items) {
-    qtyByMedicine.set(
-      item.medicineId,
-      (qtyByMedicine.get(item.medicineId) ?? 0) + item.quantity
-    );
+    const normalizedUnit = item.unitName?.trim() || null;
+    const key = `${item.medicineId}|${(normalizedUnit ?? "").toLowerCase()}`;
+    const existing = mergedInputMap.get(key);
+    if (existing) {
+      existing.inputQuantity += item.quantity;
+    } else {
+      mergedInputMap.set(key, {
+        medicineId: item.medicineId,
+        unitName: normalizedUnit,
+        inputQuantity: item.quantity,
+      });
+    }
   }
+  const mergedInputLines = Array.from(mergedInputMap.values());
+  const sortedMedicineIds = Array.from(
+    new Set(mergedInputLines.map((l) => l.medicineId))
+  ).sort();
 
   return prisma.$transaction(
     async (tx) => {
@@ -41,7 +56,6 @@ export async function createSaleInvoice(
       const invoiceCode = await nextDailyDocumentCode(tx, "HD", dateKey);
 
       // 1b. Khóa các lô khả dụng theo thứ tự id ASC (FOR UPDATE) chống race condition & lệch balanceAfter
-      const sortedMedicineIds = Array.from(qtyByMedicine.keys()).sort();
       if (sortedMedicineIds.length > 0) {
         await tx.$queryRaw`
           SELECT "id"
@@ -54,10 +68,13 @@ export async function createSaleInvoice(
         `;
       }
 
-      // 2. Gom đọc toàn bộ thuốc & lô khả dụng trong 1 query duy nhất (tránh N+1)
+      // 2. Gom đọc toàn bộ thuốc, đơn vị quy đổi & lô khả dụng trong 1 query duy nhất (tránh N+1)
       const fetchedMedicines = await tx.medicine.findMany({
         where: { id: { in: sortedMedicineIds }, isActive: true },
         include: {
+          units: {
+            orderBy: [{ conversionRate: "asc" }, { name: "asc" }],
+          },
           batches: {
             where: {
               remainingQty: { gt: 0 },
@@ -77,12 +94,100 @@ export async function createSaleInvoice(
 
       const medicineById = new Map(fetchedMedicines.map((m) => [m.id, m]));
 
+      // Chuẩn hóa đơn vị bán + tính baseQty & giá bán từ DB (không tin giá client gửi)
+      const resolvedLines = mergedInputLines.map((line) => {
+        const medicine = medicineById.get(line.medicineId)!;
+        let resolvedUnitName = medicine.unit;
+        let resolvedConversionRate = 1;
+        let resolvedUnitSellPrice = medicine.sellPrice;
+
+        if (
+          line.unitName &&
+          line.unitName.toLowerCase() !== medicine.unit.toLowerCase()
+        ) {
+          const matchedUnit = medicine.units.find(
+            (u) => u.name.toLowerCase() === line.unitName!.toLowerCase()
+          );
+          if (!matchedUnit) {
+            throw new AppError(
+              `Đơn vị bán "${line.unitName}" không tồn tại trên thuốc "${medicine.name}".`,
+              400
+            );
+          }
+          resolvedUnitName = matchedUnit.name;
+          resolvedConversionRate = matchedUnit.conversionRate;
+          resolvedUnitSellPrice = matchedUnit.sellPrice;
+        }
+
+        const baseQty = line.inputQuantity * resolvedConversionRate;
+        const lineSubtotal = line.inputQuantity * resolvedUnitSellPrice;
+
+        return {
+          medicine,
+          unitName: resolvedUnitName,
+          conversionRate: resolvedConversionRate,
+          inputQuantity: line.inputQuantity,
+          unitSellPrice: resolvedUnitSellPrice,
+          baseQty,
+          lineSubtotal,
+        };
+      });
+
+      // Kiểm tra tổng baseQty theo từng medicineId không vượt quá tồn khả dụng
+      const totalBaseQtyByMed = new Map<string, number>();
+      for (const line of resolvedLines) {
+        totalBaseQtyByMed.set(
+          line.medicine.id,
+          (totalBaseQtyByMed.get(line.medicine.id) ?? 0) + line.baseQty
+        );
+      }
+
+      for (const [medicineId, totalBaseReq] of totalBaseQtyByMed.entries()) {
+        const med = medicineById.get(medicineId)!;
+        const available = med.batches.reduce(
+          (sum, b) => sum + b.remainingQty,
+          0
+        );
+        if (totalBaseReq > available) {
+          throw new AppError(
+            `Không đủ tồn kho khả dụng cho "${med.name}". Cần ${totalBaseReq} ${med.unit}, nhưng chỉ còn ${available} ${med.unit} (đã loại trừ lô hết hạn).`,
+            400
+          );
+        }
+      }
+
+      // Bản sao tồn lô khả dụng để trừ dần FEFO (hỗ trợ cả trường hợp cùng thuốc bán nhiều đơn vị trong 1 đơn)
+      const workingBatchesByMed = new Map(
+        fetchedMedicines.map((m) => [
+          m.id,
+          m.batches.map((b) => ({
+            id: b.id,
+            batchNumber: b.batchNumber,
+            expiryDate: b.expiryDate,
+            remainingQty: b.remainingQty,
+            importPrice: b.importPrice,
+            createdAt: b.createdAt,
+          })),
+        ])
+      );
+
+      const runningBalanceByMed = new Map(
+        fetchedMedicines.map((m) => [
+          m.id,
+          m.batches.reduce((sum, b) => sum + b.remainingQty, 0),
+        ])
+      );
+
       const plannedLines: {
         medicineId: string;
         medicineCode: string;
         medicineName: string;
         medicineUnit: string;
+        unitName: string;
+        conversionRate: number;
+        inputQuantity: number | null;
         unitPrice: number;
+        txUnitPrice: number;
         unitCost: number;
         batchId: string;
         batchNumber: string;
@@ -94,44 +199,74 @@ export async function createSaleInvoice(
 
       let subtotalAmount = 0;
 
-      for (const medicineId of sortedMedicineIds) {
-        const requestedQty = qtyByMedicine.get(medicineId)!;
-        const medicine = medicineById.get(medicineId)!;
-
+      for (const line of resolvedLines) {
+        const med = line.medicine;
+        const workingBatches = workingBatchesByMed.get(med.id)!;
         const batchCostMap = new Map(
-          medicine.batches.map((b) => [b.id, b.importPrice])
+          workingBatches.map((b) => [b.id, b.importPrice])
         );
 
-        const { allocations, totalAvailable } = allocateFefoBatches(
-          medicine.batches,
-          requestedQty,
+        const { allocations } = allocateFefoBatches(
+          workingBatches,
+          line.baseQty,
           todayExpiry,
-          medicine.name,
-          medicine.unit
+          med.name,
+          med.unit
         );
 
-        let runningBalance = totalAvailable;
+        subtotalAmount += line.lineSubtotal;
+        let runningBalance = runningBalanceByMed.get(med.id) ?? 0;
+        let remainingLineSubtotal = line.lineSubtotal;
 
-        for (const alloc of allocations) {
-          const subtotal = alloc.quantity * medicine.sellPrice;
-          subtotalAmount += subtotal;
+        allocations.forEach((alloc, idx) => {
+          // Cập nhật bản sao workingBatches cho dòng tiếp theo (nếu cùng medicineId)
+          const wb = workingBatches.find((b) => b.id === alloc.batchId);
+          if (wb) {
+            wb.remainingQty = Math.max(0, wb.remainingQty - alloc.quantity);
+          }
+
           runningBalance -= alloc.quantity;
 
+          // Phân bổ subtotal chính xác tuyệt đối theo tỷ lệ số lượng giữa các lô FEFO (không sai lệch làm tròn)
+          const isLast = idx === allocations.length - 1;
+          const allocSubtotal = isLast
+            ? remainingLineSubtotal
+            : Math.round((line.lineSubtotal * alloc.quantity) / line.baseQty);
+          remainingLineSubtotal -= allocSubtotal;
+
+          const allocInputQty =
+            allocations.length === 1
+              ? line.inputQuantity
+              : alloc.quantity % line.conversionRate === 0
+                ? alloc.quantity / line.conversionRate
+                : null;
+
+          const txUnitPrice =
+            alloc.quantity > 0
+              ? Math.round(allocSubtotal / alloc.quantity)
+              : med.sellPrice;
+
           plannedLines.push({
-            medicineId: medicine.id,
-            medicineCode: medicine.code,
-            medicineName: medicine.name,
-            medicineUnit: medicine.unit,
-            unitPrice: medicine.sellPrice,
+            medicineId: med.id,
+            medicineCode: med.code,
+            medicineName: med.name,
+            medicineUnit: med.unit,
+            unitName: line.unitName,
+            conversionRate: line.conversionRate,
+            inputQuantity: allocInputQty,
+            unitPrice: line.unitSellPrice,
+            txUnitPrice,
             unitCost: batchCostMap.get(alloc.batchId) ?? 0,
             batchId: alloc.batchId,
             batchNumber: alloc.batchNumber,
             expiryDate: alloc.expiryDate,
             quantity: alloc.quantity,
-            subtotal,
+            subtotal: allocSubtotal,
             balanceAfter: runningBalance,
           });
-        }
+        });
+
+        runningBalanceByMed.set(med.id, runningBalance);
       }
 
       const discountAmount = Math.trunc(input.discountAmount ?? 0);
@@ -184,7 +319,7 @@ export async function createSaleInvoice(
         },
       });
 
-      // 4. Trừ tồn kho từng lô (atomic guard) + gom tạo SaleItem & StockTransaction bằng createMany
+      // 4. Trừ tồn kho từng lô theo ĐƠN VỊ CƠ BẢN (atomic guard) + gom tạo SaleItem & StockTransaction bằng createMany
       for (const line of plannedLines) {
         const updatedBatch = await tx.medicineBatch.updateMany({
           where: {
@@ -213,6 +348,9 @@ export async function createSaleInvoice(
           unitPrice: line.unitPrice,
           unitCost: line.unitCost,
           subtotal: BigInt(line.subtotal),
+          unitName: line.unitName,
+          conversionRate: line.conversionRate,
+          inputQuantity: line.inputQuantity,
         })),
         select: { id: true },
       });
@@ -224,10 +362,13 @@ export async function createSaleInvoice(
           medicineId: line.medicineId,
           batchId: line.batchId,
           quantityChange: -line.quantity,
-          unitPrice: line.unitPrice,
+          unitPrice: line.txUnitPrice,
           totalAmount: BigInt(line.subtotal),
           balanceAfter: line.balanceAfter,
-          note: `Bán lẻ (${PAYMENT_METHOD_LABELS[paymentMethod]}) - ${invoice.customerName}`,
+          note:
+            line.conversionRate > 1
+              ? `Bán lẻ (${PAYMENT_METHOD_LABELS[paymentMethod]}) - ${invoice.customerName} [ĐV: ${line.unitName} x${line.conversionRate}]`
+              : `Bán lẻ (${PAYMENT_METHOD_LABELS[paymentMethod]}) - ${invoice.customerName}`,
           createdById: createdById ?? null,
           createdAt: now,
         })),
@@ -247,6 +388,9 @@ export async function createSaleInvoice(
           unitPrice: line.unitPrice,
           ...(includeUnitCost ? { unitCost: line.unitCost } : {}),
           subtotal: line.subtotal,
+          unitName: line.unitName,
+          conversionRate: line.conversionRate,
+          inputQuantity: line.inputQuantity,
         })
       );
 
@@ -277,7 +421,7 @@ export async function createSaleInvoice(
 /**
  * Hủy hóa đơn bán lẻ (VOID — chỉ ADMIN):
  * - Chỉ cho hủy hóa đơn đang ở trạng thái COMPLETED kèm lý do bắt buộc.
- * - Hoàn trả đúng số lượng về đúng từng `batchId` đã xuất theo FEFO.
+ * - Hoàn trả đúng số lượng đơn vị cơ bản (`item.quantity`) về đúng từng `batchId` đã xuất theo FEFO.
  * - Ghi sổ StockTransaction loại "VOID" với totalAmount âm để báo cáo loại trừ doanh thu.
  */
 export async function voidSaleInvoice(
@@ -376,13 +520,18 @@ export async function voidSaleInvoice(
           validBalanceMap.set(item.medicineId, balanceAfter);
         }
 
+        const baseUnitPrice =
+          item.quantity > 0
+            ? Math.round(Number(item.subtotal) / item.quantity)
+            : item.unitPrice;
+
         voidLogs.push({
           type: "VOID",
           referenceCode: invoice.code,
           medicineId: item.medicineId,
           batchId: item.batchId,
           quantityChange: item.quantity,
-          unitPrice: item.unitPrice,
+          unitPrice: baseUnitPrice,
           totalAmount: -item.subtotal,
           balanceAfter,
           note: `Hủy hóa đơn (${trimmedReason})`,
@@ -433,6 +582,9 @@ export async function voidSaleInvoice(
           unitPrice: item.unitPrice,
           unitCost: item.unitCost,
           subtotal: Number(item.subtotal),
+          unitName: item.unitName ?? item.medicine.unit,
+          conversionRate: item.conversionRate ?? 1,
+          inputQuantity: item.inputQuantity ?? item.quantity,
         })),
       };
     },
@@ -454,6 +606,9 @@ export async function getPosPageData(options?: {
       where: { isActive: true },
       orderBy: { name: "asc" },
       include: {
+        units: {
+          orderBy: [{ conversionRate: "asc" }, { name: "asc" }],
+        },
         batches: {
           where: { remainingQty: { gt: 0 } },
           orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
@@ -506,6 +661,13 @@ export async function getPosPageData(options?: {
       name: med.name,
       activeIngredient: med.activeIngredient,
       unit: med.unit,
+      units: med.units.map((u) => ({
+        id: u.id,
+        name: u.name,
+        conversionRate: u.conversionRate,
+        sellPrice: u.sellPrice,
+        barcode: u.barcode ?? null,
+      })),
       sellPrice: med.sellPrice,
       minStock: med.minStock,
       validStock,
@@ -547,6 +709,9 @@ export async function getPosPageData(options?: {
         unitPrice: item.unitPrice,
         ...(includeUnitCost ? { unitCost: item.unitCost } : {}),
         subtotal: Number(item.subtotal),
+        unitName: item.unitName ?? item.medicine.unit,
+        conversionRate: item.conversionRate ?? 1,
+        inputQuantity: item.inputQuantity ?? item.quantity,
       })),
     };
   });
