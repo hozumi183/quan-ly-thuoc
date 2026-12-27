@@ -12,6 +12,7 @@ datasource db {
 model Medicine {
   id               String   @id @default(cuid())
   code             String   @unique // Mã thuốc (VD: TH0001)
+  barcode          String?  @unique // Mã vạch EAN-13 trên vỏ hộp (null nếu chưa có)
   name             String   // Tên thuốc
   activeIngredient String   // Hoạt chất (VD: Paracetamol 500mg)
   unit             String   // Đơn vị tính chuẩn (base unit): "Hộp", "Vỉ", "Viên", "Chai"...
@@ -144,28 +145,32 @@ enum InvoiceStatus {
 
 /// 6. Hóa đơn bán lẻ / Phiếu xuất kho (POS)
 model SaleInvoice {
-  id            String        @id @default(cuid())
-  code          String        @unique // Mã hóa đơn (VD: HD-20261221-0001)
-  customerName  String        @default("Khách lẻ")
-  saleDate      DateTime      @default(now())
-  totalAmount   BigInt        // Tổng doanh thu hóa đơn (VNĐ)
-  paymentMethod PaymentMethod @default(CASH)
-  status        InvoiceStatus @default(COMPLETED)
-  voidedAt      DateTime?
-  voidReason    String?
-  voidedById    String?
-  note          String?
-  createdById   String?       // Người lập hóa đơn
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  id             String        @id @default(cuid())
+  code           String        @unique // Mã hóa đơn (VD: HD-20261221-0001)
+  customerId     String?       // Liên kết hồ sơ khách quen (null nếu khách vãng lai)
+  customerName   String        @default("Khách lẻ")
+  saleDate       DateTime      @default(now())
+  discountAmount BigInt        @default(0) // Số tiền giảm giá / làm tròn (VNĐ)
+  totalAmount    BigInt        // Tổng doanh thu thực thu sau giảm giá (VNĐ)
+  paymentMethod  PaymentMethod @default(CASH)
+  status         InvoiceStatus @default(COMPLETED)
+  voidedAt       DateTime?
+  voidReason     String?
+  voidedById     String?
+  note           String?
+  createdById    String?       // Người lập hóa đơn
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
-  createdBy     User?         @relation("CreatedSaleInvoices", fields: [createdById], references: [id], onDelete: SetNull)
-  voidedBy      User?         @relation("VoidedSaleInvoices", fields: [voidedById], references: [id], onDelete: SetNull)
-  items         SaleItem[]
+  customer       Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  createdBy      User?         @relation("CreatedSaleInvoices", fields: [createdById], references: [id], onDelete: SetNull)
+  voidedBy       User?         @relation("VoidedSaleInvoices", fields: [voidedById], references: [id], onDelete: SetNull)
+  items          SaleItem[]
 
   @@index([saleDate])
   @@index([status, saleDate])
   @@index([paymentMethod, saleDate])
+  @@index([customerId])
   @@index([createdById])
   @@index([voidedById])
 }
@@ -308,4 +313,18 @@ model PharmacySetting {
   bankAccountNumber String?
   bankAccountName   String?
   updatedAt         DateTime @updatedAt
+}
+
+/// 14. Hồ sơ Khách quen (theo dõi dị ứng, bệnh nền & lịch sử mua)
+model Customer {
+  id        String        @id @default(cuid())
+  name      String
+  phone     String?       @unique
+  note      String?       // Ghi chú dị ứng, bệnh nền, thói quen dùng thuốc
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  invoices  SaleInvoice[]
+
+  @@index([name])
 }

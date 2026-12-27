@@ -97,6 +97,21 @@ export async function PATCH(
       }
     }
 
+    if (parsed.data.barcode && parsed.data.barcode !== existing.barcode) {
+      const duplicateBarcode = await prisma.medicine.findUnique({
+        where: { barcode: parsed.data.barcode },
+        select: { id: true, code: true, name: true },
+      });
+      if (duplicateBarcode && duplicateBarcode.id !== id) {
+        return NextResponse.json(
+          {
+            error: `Mã vạch "${parsed.data.barcode}" đã được gán cho thuốc "${duplicateBarcode.name}" (${duplicateBarcode.code}).`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     // Chặn đổi đơn vị tính (unit) nếu thuốc đã có lô hàng hoặc giao dịch phát sinh
     if (parsed.data.unit !== existing.unit) {
       const [batchCount, txCount] = await Promise.all([

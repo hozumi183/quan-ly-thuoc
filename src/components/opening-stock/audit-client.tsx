@@ -204,7 +204,7 @@ export function AuditClient({
 
       if (!nq) return true;
       return normalizeVietnamese(
-        `${b.medicineName} ${b.medicineCode} ${b.batchNumber}`
+        `${b.medicineName} ${b.medicineCode} ${b.medicineBarcode ?? ""} ${b.batchNumber}`
       ).includes(nq);
     });
   }, [batches, entries, search, showZeroStock, onlyDiff]);
@@ -321,7 +321,7 @@ export function AuditClient({
                   id="audit-search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm mã, tên thuốc, số lô..."
+                  placeholder="Tìm mã thuốc, mã vạch, tên thuốc, số lô..."
                   className="pl-9"
                 />
               </div>
@@ -427,6 +427,9 @@ export function AuditClient({
                           </div>
                           <div className="text-xs font-mono text-muted-foreground">
                             {batch.medicineCode} • {batch.unit}
+                            {batch.medicineBarcode
+                              ? ` • BC: ${batch.medicineBarcode}`
+                              : ""}
                           </div>
                         </TableCell>
                         <TableCell className="font-mono text-xs whitespace-nowrap">

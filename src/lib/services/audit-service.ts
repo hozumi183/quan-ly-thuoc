@@ -35,6 +35,7 @@ export async function getAuditPageData(options?: {
             { batchNumber: { contains: q, mode: "insensitive" } },
             { medicine: { name: { contains: q, mode: "insensitive" } } },
             { medicine: { code: { contains: q, mode: "insensitive" } } },
+            { medicine: { barcode: { contains: q, mode: "insensitive" } } },
           ],
         }
       : {}),
@@ -45,7 +46,7 @@ export async function getAuditPageData(options?: {
       where: batchWhere,
       include: {
         medicine: {
-          select: { code: true, name: true, unit: true },
+          select: { code: true, barcode: true, name: true, unit: true },
         },
       },
       orderBy: [{ medicine: { name: "asc" } }, { expiryDate: "asc" }],
@@ -73,6 +74,7 @@ export async function getAuditPageData(options?: {
       batchId: b.id,
       medicineId: b.medicineId,
       medicineCode: b.medicine.code,
+      medicineBarcode: b.medicine.barcode ?? null,
       medicineName: b.medicine.name,
       unit: b.medicine.unit,
       batchNumber: b.batchNumber,

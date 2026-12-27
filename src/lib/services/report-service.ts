@@ -118,7 +118,7 @@ function resolveDateRange(params?: { from?: string; to?: string }): {
 }
 
 /**
- * Báo cáo Lợi nhuận gộp (Doanh thu - Giá vốn COGS) theo khoảng ngày (loại trừ hóa đơn VOIDED).
+ * Báo cáo Lợi nhuận gộp (Doanh thu thực thu sau giảm giá - Giá vốn COGS) theo khoảng ngày (loại trừ hóa đơn VOIDED).
  */
 export async function getGrossProfitReport(params?: {
   from?: string;
@@ -126,37 +126,71 @@ export async function getGrossProfitReport(params?: {
 }): Promise<ProfitReportDTO> {
   const { fromKey, toKey, fromDate, toDate } = resolveDateRange(params);
 
-  const [rows, invoiceCount] = await Promise.all([
+  const [rows, invoiceAgg] = await Promise.all([
     prisma.$queryRaw<ProfitSqlRow[]>`
+      WITH invoice_subtotals AS (
+        SELECT
+          inv."id" AS "invoiceId",
+          inv."discountAmount",
+          COALESCE(SUM(si."subtotal"), 0) AS "invSubtotal"
+        FROM "SaleInvoice" inv
+        INNER JOIN "SaleItem" si ON si."invoiceId" = inv."id"
+        WHERE inv."status" = 'COMPLETED'
+          AND inv."saleDate" >= ${fromDate}
+          AND inv."saleDate" <= ${toDate}
+        GROUP BY inv."id", inv."discountAmount"
+      )
       SELECT
         m."id" AS "medicineId",
         m."code" AS "medicineCode",
         m."name" AS "medicineName",
         m."unit" AS "medicineUnit",
         COALESCE(SUM(si."quantity"), 0) AS "soldQty",
-        COALESCE(SUM(si."subtotal"), 0) AS "revenue",
+        ROUND(
+          COALESCE(
+            SUM(
+              si."subtotal"::numeric -
+              CASE
+                WHEN isub."invSubtotal" > 0
+                THEN (isub."discountAmount"::numeric * si."subtotal"::numeric / isub."invSubtotal"::numeric)
+                ELSE 0
+              END
+            ),
+            0
+          )
+        )::bigint AS "revenue",
         COALESCE(SUM(si."quantity"::bigint * si."unitCost"::bigint), 0) AS "cogs"
       FROM "SaleItem" si
-      INNER JOIN "SaleInvoice" inv ON inv."id" = si."invoiceId"
+      INNER JOIN invoice_subtotals isub ON isub."invoiceId" = si."invoiceId"
       INNER JOIN "Medicine" m ON m."id" = si."medicineId"
-      WHERE inv."status" = 'COMPLETED'
-        AND inv."saleDate" >= ${fromDate}
-        AND inv."saleDate" <= ${toDate}
       GROUP BY m."id", m."code", m."name", m."unit"
       ORDER BY
-        (COALESCE(SUM(si."subtotal"), 0) - COALESCE(SUM(si."quantity"::bigint * si."unitCost"::bigint), 0)) DESC,
+        (
+          COALESCE(
+            SUM(
+              si."subtotal"::numeric -
+              CASE
+                WHEN isub."invSubtotal" > 0
+                THEN (isub."discountAmount"::numeric * si."subtotal"::numeric / isub."invSubtotal"::numeric)
+                ELSE 0
+              END
+            ),
+            0
+          ) - COALESCE(SUM(si."quantity"::bigint * si."unitCost"::bigint), 0)
+        ) DESC,
         m."name" ASC
     `,
-    prisma.saleInvoice.count({
+    prisma.saleInvoice.aggregate({
       where: {
         status: "COMPLETED",
         saleDate: { gte: fromDate, lte: toDate },
       },
+      _sum: { totalAmount: true },
+      _count: { id: true },
     }),
   ]);
 
   let totalSoldQty = 0;
-  let totalRevenue = 0;
   let totalCogs = 0;
 
   const items: ProfitReportItemDTO[] = rows.map((r) => {
@@ -168,7 +202,6 @@ export async function getGrossProfitReport(params?: {
       revenue > 0 ? Number(((grossProfit / revenue) * 100).toFixed(2)) : 0;
 
     totalSoldQty += soldQty;
-    totalRevenue += revenue;
     totalCogs += cogs;
 
     return {
@@ -184,6 +217,8 @@ export async function getGrossProfitReport(params?: {
     };
   });
 
+  // Dùng chính xác tổng doanh thu thực thu (totalAmount, đã trừ discountAmount) từ bảng SaleInvoice
+  const totalRevenue = Number(invoiceAgg._sum.totalAmount ?? 0);
   const totalGrossProfit = totalRevenue - totalCogs;
   const grossMarginPct =
     totalRevenue > 0
@@ -194,7 +229,7 @@ export async function getGrossProfitReport(params?: {
     from: fromKey,
     to: toKey,
     summary: {
-      invoiceCount,
+      invoiceCount: invoiceAgg._count.id,
       totalSoldQty,
       totalRevenue,
       totalCogs,

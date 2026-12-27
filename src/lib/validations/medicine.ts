@@ -18,6 +18,17 @@ export const medicineSchema = z.object({
     .min(2, "Mã thuốc phải có ít nhất 2 ký tự")
     .max(30, "Mã thuốc không được vượt quá 30 ký tự")
     .transform((v) => v.toUpperCase()),
+  barcode: z
+    .string()
+    .trim()
+    .max(64, "Mã vạch không được vượt quá 64 ký tự")
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (!v) return null;
+      const cleaned = v.replace(/\s+/g, "");
+      return cleaned.length > 0 ? cleaned : null;
+    }),
   name: z
     .string()
     .trim()
@@ -69,6 +80,7 @@ export interface MedicineBatchDTO {
 export interface MedicineWithStockDTO {
   id: string;
   code: string;
+  barcode: string | null;
   name: string;
   activeIngredient: string;
   unit: string;

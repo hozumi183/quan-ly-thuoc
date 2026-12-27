@@ -92,7 +92,7 @@ export async function createSaleInvoice(
         balanceAfter: number;
       }[] = [];
 
-      let totalAmount = 0;
+      let subtotalAmount = 0;
 
       for (const medicineId of sortedMedicineIds) {
         const requestedQty = qtyByMedicine.get(medicineId)!;
@@ -114,7 +114,7 @@ export async function createSaleInvoice(
 
         for (const alloc of allocations) {
           const subtotal = alloc.quantity * medicine.sellPrice;
-          totalAmount += subtotal;
+          subtotalAmount += subtotal;
           runningBalance -= alloc.quantity;
 
           plannedLines.push({
@@ -134,13 +134,45 @@ export async function createSaleInvoice(
         }
       }
 
+      const discountAmount = Math.trunc(input.discountAmount ?? 0);
+      if (discountAmount < 0 || discountAmount > subtotalAmount) {
+        throw new AppError(
+          `Số tiền giảm giá phải nằm trong khoảng 0 đến ${subtotalAmount.toLocaleString("vi-VN")} đ.`,
+          400
+        );
+      }
+      const totalAmount = subtotalAmount - discountAmount;
+
+      // Xác thực khách quen nếu có customerId
+      let resolvedCustomerId: string | null = null;
+      let resolvedCustomerName = input.customerName?.trim() || "Khách lẻ";
+      let resolvedCustomerPhone: string | null = null;
+
+      if (input.customerId) {
+        const customer = await tx.customer.findUnique({
+          where: { id: input.customerId },
+          select: { id: true, name: true, phone: true },
+        });
+        if (!customer) {
+          throw new AppError(
+            "Hồ sơ khách hàng đã chọn không tồn tại. Vui lòng chọn lại.",
+            400
+          );
+        }
+        resolvedCustomerId = customer.id;
+        resolvedCustomerName = customer.name;
+        resolvedCustomerPhone = customer.phone;
+      }
+
       // 3. Tạo Hóa đơn bán lẻ
       const paymentMethod = input.paymentMethod ?? "CASH";
       const invoice = await tx.saleInvoice.create({
         data: {
           code: invoiceCode,
-          customerName: input.customerName,
+          customerId: resolvedCustomerId,
+          customerName: resolvedCustomerName,
           saleDate: now,
+          discountAmount: BigInt(discountAmount),
           totalAmount: BigInt(totalAmount),
           paymentMethod,
           status: "COMPLETED",
@@ -221,8 +253,12 @@ export async function createSaleInvoice(
       return {
         id: invoice.id,
         code: invoice.code,
+        customerId: resolvedCustomerId,
         customerName: invoice.customerName,
+        customerPhone: resolvedCustomerPhone,
         saleDate: invoice.saleDate.toISOString(),
+        subtotalAmount,
+        discountAmount,
         totalAmount: Number(invoice.totalAmount),
         paymentMethod: invoice.paymentMethod,
         status: invoice.status,
@@ -258,6 +294,7 @@ export async function voidSaleInvoice(
       const invoice = await tx.saleInvoice.findUnique({
         where: { id: invoiceId },
         include: {
+          customer: { select: { phone: true } },
           createdBy: { select: { fullName: true } },
           items: {
             include: {
@@ -363,12 +400,19 @@ export async function voidSaleInvoice(
         select: { fullName: true },
       });
 
+      const voidedTotal = Number(invoice.totalAmount);
+      const voidedDiscount = Number(invoice.discountAmount);
+
       return {
         id: invoice.id,
         code: invoice.code,
+        customerId: invoice.customerId,
         customerName: invoice.customerName,
+        customerPhone: invoice.customer?.phone ?? null,
         saleDate: invoice.saleDate.toISOString(),
-        totalAmount: Number(invoice.totalAmount),
+        subtotalAmount: voidedTotal + voidedDiscount,
+        discountAmount: voidedDiscount,
+        totalAmount: voidedTotal,
         paymentMethod: invoice.paymentMethod,
         status: "VOIDED",
         voidedAt: now.toISOString(),
@@ -420,6 +464,7 @@ export async function getPosPageData(options?: {
       orderBy: [{ saleDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       take: 30,
       include: {
+        customer: { select: { phone: true } },
         createdBy: { select: { fullName: true } },
         voidedBy: { select: { fullName: true } },
         items: {
@@ -457,6 +502,7 @@ export async function getPosPageData(options?: {
     return {
       id: med.id,
       code: med.code,
+      barcode: med.barcode ?? null,
       name: med.name,
       activeIngredient: med.activeIngredient,
       unit: med.unit,
@@ -468,34 +514,42 @@ export async function getPosPageData(options?: {
     };
   });
 
-  const recentInvoices: SaleInvoiceDTO[] = rawInvoices.map((inv) => ({
-    id: inv.id,
-    code: inv.code,
-    customerName: inv.customerName,
-    saleDate: inv.saleDate.toISOString(),
-    totalAmount: Number(inv.totalAmount),
-    paymentMethod: inv.paymentMethod,
-    status: inv.status,
-    voidedAt: inv.voidedAt ? inv.voidedAt.toISOString() : null,
-    voidReason: inv.voidReason,
-    voidedByName: inv.voidedBy?.fullName ?? null,
-    note: inv.note,
-    createdByName: inv.createdBy?.fullName ?? null,
-    items: inv.items.map((item) => ({
-      id: item.id,
-      medicineId: item.medicineId,
-      medicineCode: item.medicine.code,
-      medicineName: item.medicine.name,
-      medicineUnit: item.medicine.unit,
-      batchId: item.batchId,
-      batchNumber: item.batch.batchNumber,
-      expiryDate: item.batch.expiryDate.toISOString(),
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      ...(includeUnitCost ? { unitCost: item.unitCost } : {}),
-      subtotal: Number(item.subtotal),
-    })),
-  }));
+  const recentInvoices: SaleInvoiceDTO[] = rawInvoices.map((inv) => {
+    const totalAmount = Number(inv.totalAmount);
+    const discountAmount = Number(inv.discountAmount);
+    return {
+      id: inv.id,
+      code: inv.code,
+      customerId: inv.customerId,
+      customerName: inv.customerName,
+      customerPhone: inv.customer?.phone ?? null,
+      saleDate: inv.saleDate.toISOString(),
+      subtotalAmount: totalAmount + discountAmount,
+      discountAmount,
+      totalAmount,
+      paymentMethod: inv.paymentMethod,
+      status: inv.status,
+      voidedAt: inv.voidedAt ? inv.voidedAt.toISOString() : null,
+      voidReason: inv.voidReason,
+      voidedByName: inv.voidedBy?.fullName ?? null,
+      note: inv.note,
+      createdByName: inv.createdBy?.fullName ?? null,
+      items: inv.items.map((item) => ({
+        id: item.id,
+        medicineId: item.medicineId,
+        medicineCode: item.medicine.code,
+        medicineName: item.medicine.name,
+        medicineUnit: item.medicine.unit,
+        batchId: item.batchId,
+        batchNumber: item.batch.batchNumber,
+        expiryDate: item.batch.expiryDate.toISOString(),
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        ...(includeUnitCost ? { unitCost: item.unitCost } : {}),
+        subtotal: Number(item.subtotal),
+      })),
+    };
+  });
 
   return { medicines, recentInvoices };
 }

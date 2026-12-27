@@ -64,6 +64,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (parsed.data.barcode) {
+      const existingBarcode = await prisma.medicine.findUnique({
+        where: { barcode: parsed.data.barcode },
+        select: { id: true, code: true, name: true },
+      });
+      if (existingBarcode) {
+        return NextResponse.json(
+          {
+            error: `Mã vạch "${parsed.data.barcode}" đã được gán cho thuốc "${existingBarcode.name}" (${existingBarcode.code}).`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const created = await prisma.medicine.create({
       data: parsed.data,
     });

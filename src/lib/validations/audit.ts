@@ -39,6 +39,7 @@ export interface AuditBatchDTO {
   batchId: string;
   medicineId: string;
   medicineCode: string;
+  medicineBarcode?: string | null;
   medicineName: string;
   unit: string;
   batchNumber: string;

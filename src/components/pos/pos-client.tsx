@@ -16,6 +16,9 @@ import {
   Landmark,
   Ban,
   QrCode,
+  ScanBarcode,
+  X,
+  Tag,
 } from "lucide-react";
 import { allocateFefoBatches } from "@/lib/fefo";
 import { getTodayDateOnlyUtc } from "@/lib/date-vn";
@@ -25,6 +28,7 @@ import {
   type PosMedicineDTO,
   type SaleInvoiceDTO,
 } from "@/lib/validations/sale";
+import type { CustomerInvoiceHistoryDTO } from "@/lib/validations/customer";
 import {
   buildVietQrUrl,
   hasVietQrConfig,
@@ -63,6 +67,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  CustomerSelector,
+  type SelectedCustomerState,
+} from "@/components/pos/customer-selector";
 
 interface PosClientProps {
   initialMedicines: PosMedicineDTO[];
@@ -76,8 +84,49 @@ interface CartItem {
   quantity: number;
 }
 
+interface HeldOrderTab {
+  id: string;
+  label: string;
+  cart: CartItem[];
+  customerId: string | null;
+  customerName: string;
+  customerPhone: string | null;
+  customerNote: string | null;
+  discountAmount: string;
+  paymentMethod: PaymentMethod;
+  customerPaid: string;
+  note: string;
+}
+
 const QUICK_CASH_AMOUNTS = [50_000, 100_000, 200_000, 500_000] as const;
 const POS_MEDICINE_PAGE_SIZE = 80;
+const MAX_HELD_ORDERS = 5;
+const HELD_ORDERS_STORAGE_KEY = "pharmastock_pos_held_orders_v1";
+
+function createOrderTab(id: string, label: string): HeldOrderTab {
+  return {
+    id,
+    label,
+    cart: [],
+    customerId: null,
+    customerName: "",
+    customerPhone: null,
+    customerNote: null,
+    discountAmount: "0",
+    paymentMethod: "CASH",
+    customerPaid: "",
+    note: "",
+  };
+}
+
+function getNextTabLabel(existingTabs: HeldOrderTab[]): string {
+  const usedLabels = new Set(existingTabs.map((t) => t.label));
+  for (let i = 1; i <= MAX_HELD_ORDERS; i++) {
+    const candidate = `Đơn ${i}`;
+    if (!usedLabels.has(candidate)) return candidate;
+  }
+  return `Đơn ${existingTabs.length + 1}`;
+}
 
 export function PosClient({
   initialMedicines,
@@ -90,12 +139,13 @@ export function PosClient({
 
   const [search, setSearch] = useState("");
   const [displayLimit, setDisplayLimit] = useState(POS_MEDICINE_PAGE_SIZE);
-  const [cart, setCart] = useState<CartItem[]>([]);
+
+  // Treo đơn: nhiều giỏ hàng song song (tối đa 5 tab), lưu tạm trong localStorage
+  const [orderTabs, setOrderTabs] = useState<HeldOrderTab[]>(() => [
+    createOrderTab("order-1", "Đơn 1"),
+  ]);
+  const [activeTabId, setActiveTabId] = useState<string>("order-1");
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
-  const [customerName, setCustomerName] = useState("");
-  const [note, setNote] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
-  const [customerPaid, setCustomerPaid] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [viewingInvoice, setViewingInvoice] = useState<SaleInvoiceDTO | null>(
@@ -108,11 +158,182 @@ export function PosClient({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const checkoutFormRef = useRef<HTMLFormElement | null>(null);
+  const hydratedTabsRef = useRef(false);
 
   const medicineMap = useMemo(
     () => new Map(medicines.map((m) => [m.id, m])),
     [medicines]
   );
+
+  // Khôi phục đơn treo từ localStorage sau khi mount (tránh lệch hydration SSR)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem(HELD_ORDERS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            tabs?: HeldOrderTab[];
+            activeTabId?: string;
+          };
+          if (Array.isArray(parsed?.tabs) && parsed.tabs.length > 0) {
+            const validIds = new Set(initialMedicines.map((m) => m.id));
+            const sanitizedTabs: HeldOrderTab[] = parsed.tabs
+              .slice(0, MAX_HELD_ORDERS)
+              .map((t, idx) => ({
+                id:
+                  typeof t.id === "string" && t.id
+                    ? t.id
+                    : `order-${idx + 1}`,
+                label:
+                  typeof t.label === "string" && t.label
+                    ? t.label
+                    : `Đơn ${idx + 1}`,
+                cart: Array.isArray(t.cart)
+                  ? t.cart.filter(
+                      (c) =>
+                        c &&
+                        typeof c.medicineId === "string" &&
+                        validIds.has(c.medicineId) &&
+                        Number.isInteger(c.quantity) &&
+                        c.quantity > 0
+                    )
+                  : [],
+                customerId:
+                  typeof t.customerId === "string" && t.customerId
+                    ? t.customerId
+                    : null,
+                customerName:
+                  typeof t.customerName === "string" ? t.customerName : "",
+                customerPhone:
+                  typeof t.customerPhone === "string" ? t.customerPhone : null,
+                customerNote:
+                  typeof t.customerNote === "string" ? t.customerNote : null,
+                discountAmount:
+                  typeof t.discountAmount === "string"
+                    ? t.discountAmount
+                    : "0",
+                paymentMethod:
+                  t.paymentMethod === "TRANSFER" ? "TRANSFER" : "CASH",
+                customerPaid:
+                  typeof t.customerPaid === "string" ? t.customerPaid : "",
+                note: typeof t.note === "string" ? t.note : "",
+              }));
+
+            if (sanitizedTabs.length > 0) {
+              setOrderTabs(sanitizedTabs);
+              const nextActive = sanitizedTabs.some(
+                (t) => t.id === parsed.activeTabId
+              )
+                ? (parsed.activeTabId as string)
+                : sanitizedTabs[0].id;
+              setActiveTabId(nextActive);
+            }
+          }
+        }
+      } catch {
+        // Bỏ qua nếu localStorage bị tắt hoặc dữ liệu cũ hỏng
+      } finally {
+        hydratedTabsRef.current = true;
+      }
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [initialMedicines]);
+
+  // Đồng bộ đơn treo vào localStorage mỗi khi thay đổi
+  useEffect(() => {
+    if (!hydratedTabsRef.current) return;
+    try {
+      window.localStorage.setItem(
+        HELD_ORDERS_STORAGE_KEY,
+        JSON.stringify({ tabs: orderTabs, activeTabId })
+      );
+    } catch {
+      // Bỏ qua lỗi quota localStorage
+    }
+  }, [orderTabs, activeTabId]);
+
+  const activeTab = useMemo(
+    () => orderTabs.find((t) => t.id === activeTabId) ?? orderTabs[0],
+    [orderTabs, activeTabId]
+  );
+
+  const cart = activeTab.cart;
+  const customerId = activeTab.customerId;
+  const customerName = activeTab.customerName;
+  const customerPhone = activeTab.customerPhone;
+  const customerNote = activeTab.customerNote;
+  const discountAmountStr = activeTab.discountAmount;
+  const paymentMethod = activeTab.paymentMethod;
+  const customerPaid = activeTab.customerPaid;
+  const note = activeTab.note;
+
+  function patchActiveTab(
+    updater:
+      | Partial<HeldOrderTab>
+      | ((current: HeldOrderTab) => Partial<HeldOrderTab>)
+  ) {
+    setOrderTabs((prev) =>
+      prev.map((tab) => {
+        if (tab.id !== activeTab.id) return tab;
+        const patch = typeof updater === "function" ? updater(tab) : updater;
+        return { ...tab, ...patch };
+      })
+    );
+  }
+
+  function handleAddHeldTab() {
+    if (orderTabs.length >= MAX_HELD_ORDERS) {
+      toast.error(`Chỉ hỗ trợ treo tối đa ${MAX_HELD_ORDERS} đơn hàng song song.`);
+      return;
+    }
+    const newId = `order-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newLabel = getNextTabLabel(orderTabs);
+    const newTab = createOrderTab(newId, newLabel);
+    setOrderTabs((prev) => [...prev, newTab]);
+    setActiveTabId(newId);
+    setQtyDrafts({});
+  }
+
+  function handleSwitchTab(tabId: string) {
+    if (tabId === activeTab.id) return;
+    setActiveTabId(tabId);
+    setQtyDrafts({});
+  }
+
+  function handleCloseTab(tabId: string) {
+    setQtyDrafts({});
+    if (orderTabs.length <= 1) {
+      setOrderTabs([createOrderTab("order-1", "Đơn 1")]);
+      setActiveTabId("order-1");
+      return;
+    }
+    const idx = orderTabs.findIndex((t) => t.id === tabId);
+    const remaining = orderTabs.filter((t) => t.id !== tabId);
+    setOrderTabs(remaining);
+    if (activeTabId === tabId) {
+      const fallback = remaining[Math.max(0, idx - 1)] ?? remaining[0];
+      setActiveTabId(fallback.id);
+    }
+  }
+
+  const barcodeMap = useMemo(() => {
+    const map = new Map<string, PosMedicineDTO>();
+    for (const m of medicines) {
+      if (m.barcode) {
+        map.set(m.barcode.trim().toLowerCase(), m);
+      }
+    }
+    return map;
+  }, [medicines]);
+
+  const codeMap = useMemo(() => {
+    const map = new Map<string, PosMedicineDTO>();
+    for (const m of medicines) {
+      map.set(m.code.trim().toLowerCase(), m);
+    }
+    return map;
+  }, [medicines]);
 
   const cartQtyMap = useMemo(
     () => new Map(cart.map((c) => [c.medicineId, c.quantity])),
@@ -124,7 +345,7 @@ export function PosClient({
       medicines.map((m) => ({
         med: m,
         searchBlob: normalizeVietnamese(
-          `${m.code} ${m.name} ${m.activeIngredient}`
+          `${m.code} ${m.barcode ?? ""} ${m.name} ${m.activeIngredient}`
         ),
       })),
     [medicines]
@@ -185,10 +406,44 @@ export function PosClient({
       .filter((x): x is NonNullable<typeof x> => x !== null);
   }, [cart, medicineMap]);
 
-  const totalAmount = useMemo(
+  const subtotalAmount = useMemo(
     () => cartDetails.reduce((sum, line) => sum + line.subtotal, 0),
     [cartDetails]
   );
+
+  const rawDiscountAmount = useMemo(() => {
+    const parsed = Number.parseInt(discountAmountStr || "0", 10);
+    if (Number.isNaN(parsed) || parsed < 0) return 0;
+    return parsed;
+  }, [discountAmountStr]);
+
+  const discountError =
+    rawDiscountAmount > subtotalAmount && subtotalAmount > 0
+      ? `Giảm giá không được vượt quá tạm tính (${formatVND(subtotalAmount)})`
+      : null;
+
+  const effectiveDiscount =
+    subtotalAmount > 0
+      ? Math.min(rawDiscountAmount, subtotalAmount)
+      : 0;
+  const totalAmount = Math.max(0, subtotalAmount - effectiveDiscount);
+
+  const roundDownThousandDiscount = useMemo(() => {
+    if (subtotalAmount <= 0) return 0;
+    const mod1000 = subtotalAmount % 1000;
+    if (mod1000 > 0) return mod1000;
+    const mod5000 = subtotalAmount % 5000;
+    if (subtotalAmount >= 5000 && mod5000 > 0) return mod5000;
+    return 0;
+  }, [subtotalAmount]);
+
+  const roundDown5kDiscount = useMemo(() => {
+    if (subtotalAmount < 5000) return 0;
+    const mod1000 = subtotalAmount % 1000;
+    const mod5000 = subtotalAmount % 5000;
+    if (mod1000 > 0 && mod5000 > mod1000) return mod5000;
+    return 0;
+  }, [subtotalAmount]);
 
   const hasStockError = cartDetails.some((line) => Boolean(line.stockError));
 
@@ -261,7 +516,7 @@ export function PosClient({
     pharmacySetting.bankAccountName,
   ]);
 
-  // Phím tắt tại quầy: F2 (tìm thuốc), F9 (thanh toán), Esc (đóng dialog / bỏ focus)
+  // Phím tắt tại quầy: F2 (tìm/quét thuốc), F9 (thanh toán), Esc (đóng dialog / bỏ focus)
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "F2") {
@@ -278,7 +533,8 @@ export function PosClient({
           !voidTarget &&
           !submitting &&
           cart.length > 0 &&
-          !hasStockError
+          !hasStockError &&
+          !discountError
         ) {
           checkoutFormRef.current?.requestSubmit();
         }
@@ -306,7 +562,15 @@ export function PosClient({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [viewingInvoice, voidTarget, submitting, cart.length, hasStockError, search]);
+  }, [
+    viewingInvoice,
+    voidTarget,
+    submitting,
+    cart.length,
+    hasStockError,
+    discountError,
+    search,
+  ]);
 
   function clearQtyDraft(medicineId: string) {
     setQtyDrafts((prev) => {
@@ -324,20 +588,24 @@ export function PosClient({
     }
 
     clearQtyDraft(med.id);
-    setCart((prev) => {
-      const existing = prev.find((c) => c.medicineId === med.id);
+    patchActiveTab((tab) => {
+      const existing = tab.cart.find((c) => c.medicineId === med.id);
       if (existing) {
         if (existing.quantity >= med.validStock) {
           toast.error(
             `Không thể thêm tiếp: "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng.`
           );
-          return prev;
+          return {};
         }
-        return prev.map((c) =>
-          c.medicineId === med.id ? { ...c, quantity: c.quantity + 1 } : c
-        );
+        return {
+          cart: tab.cart.map((c) =>
+            c.medicineId === med.id ? { ...c, quantity: c.quantity + 1 } : c
+          ),
+        };
       }
-      return [...prev, { medicineId: med.id, quantity: 1 }];
+      return {
+        cart: [...tab.cart, { medicineId: med.id, quantity: 1 }],
+      };
     });
   }
 
@@ -348,7 +616,9 @@ export function PosClient({
     clearQtyDraft(medicineId);
 
     if (nextQty <= 0) {
-      setCart((prev) => prev.filter((c) => c.medicineId !== medicineId));
+      patchActiveTab((tab) => ({
+        cart: tab.cart.filter((c) => c.medicineId !== medicineId),
+      }));
       return;
     }
 
@@ -356,19 +626,19 @@ export function PosClient({
       toast.error(
         `Thuốc "${med.name}" chỉ còn ${med.validStock} ${med.unit} khả dụng (đã chặn vượt tồn).`
       );
-      setCart((prev) =>
-        prev.map((c) =>
+      patchActiveTab((tab) => ({
+        cart: tab.cart.map((c) =>
           c.medicineId === medicineId ? { ...c, quantity: med.validStock } : c
-        )
-      );
+        ),
+      }));
       return;
     }
 
-    setCart((prev) =>
-      prev.map((c) =>
+    patchActiveTab((tab) => ({
+      cart: tab.cart.map((c) =>
         c.medicineId === medicineId ? { ...c, quantity: nextQty } : c
-      )
-    );
+      ),
+    }));
   }
 
   function handleQtyInputChange(medicineId: string, rawValue: string) {
@@ -377,7 +647,6 @@ export function PosClient({
 
     const trimmed = rawValue.trim();
     if (trimmed === "") {
-      // Cho phép giữ chuỗi rỗng khi nhân viên bấm Backspace để gõ số mới (không xóa thuốc khỏi giỏ)
       setQtyDrafts((prev) => ({ ...prev, [medicineId]: "" }));
       return;
     }
@@ -396,20 +665,20 @@ export function PosClient({
         ...prev,
         [medicineId]: String(med.validStock),
       }));
-      setCart((prev) =>
-        prev.map((c) =>
+      patchActiveTab((tab) => ({
+        cart: tab.cart.map((c) =>
           c.medicineId === medicineId ? { ...c, quantity: med.validStock } : c
-        )
-      );
+        ),
+      }));
       return;
     }
 
     setQtyDrafts((prev) => ({ ...prev, [medicineId]: rawValue }));
-    setCart((prev) =>
-      prev.map((c) =>
+    patchActiveTab((tab) => ({
+      cart: tab.cart.map((c) =>
         c.medicineId === medicineId ? { ...c, quantity: parsed } : c
-      )
-    );
+      ),
+    }));
   }
 
   function handleQtyInputBlur(medicineId: string) {
@@ -426,16 +695,86 @@ export function PosClient({
         ? 1
         : Math.min(parsed, med.validStock);
 
-    setCart((prev) =>
-      prev.map((c) =>
+    patchActiveTab((tab) => ({
+      cart: tab.cart.map((c) =>
         c.medicineId === medicineId ? { ...c, quantity: normalized } : c
-      )
-    );
+      ),
+    }));
   }
 
   function removeFromCart(medicineId: string) {
     clearQtyDraft(medicineId);
-    setCart((prev) => prev.filter((c) => c.medicineId !== medicineId));
+    patchActiveTab((tab) => ({
+      cart: tab.cart.filter((c) => c.medicineId !== medicineId),
+    }));
+  }
+
+  function handleRebuyInvoice(historyInv: CustomerInvoiceHistoryDTO) {
+    const skippedNames: string[] = [];
+    const clampedNotes: string[] = [];
+    let addedCount = 0;
+
+    const nextCartMap = new Map<string, number>();
+    for (const c of activeTab.cart) {
+      nextCartMap.set(c.medicineId, c.quantity);
+    }
+
+    for (const item of historyInv.items) {
+      const med = medicineMap.get(item.medicineId);
+      if (!med || med.validStock <= 0) {
+        skippedNames.push(item.medicineName);
+        continue;
+      }
+
+      const existingQty = nextCartMap.get(med.id) ?? 0;
+      const desiredQty = existingQty + item.quantity;
+      const safeQty = Math.min(desiredQty, med.validStock);
+
+      if (safeQty <= existingQty) {
+        skippedNames.push(`${item.medicineName} (đã đủ tồn tối đa)`);
+        continue;
+      }
+
+      if (desiredQty > med.validStock) {
+        clampedNotes.push(
+          `${med.name} (chỉ còn ${med.validStock} ${med.unit})`
+        );
+      }
+
+      nextCartMap.set(med.id, safeQty);
+      addedCount++;
+    }
+
+    if (addedCount > 0) {
+      setQtyDrafts({});
+      patchActiveTab({
+        cart: Array.from(nextCartMap.entries()).map(([medicineId, quantity]) => ({
+          medicineId,
+          quantity,
+        })),
+      });
+    }
+
+    if (addedCount > 0 && skippedNames.length === 0 && clampedNotes.length === 0) {
+      toast.success(
+        `Đã nạp ${addedCount} mặt hàng từ đơn ${historyInv.code} vào ${activeTab.label}.`
+      );
+    } else if (addedCount > 0) {
+      const warnings: string[] = [];
+      if (skippedNames.length > 0) {
+        warnings.push(`Bỏ qua (hết tồn / ngừng KD): ${skippedNames.join(", ")}`);
+      }
+      if (clampedNotes.length > 0) {
+        warnings.push(`Điều chỉnh theo tồn: ${clampedNotes.join(", ")}`);
+      }
+      toast.warning(
+        `Đã nạp ${addedCount} món từ đơn ${historyInv.code}. ${warnings.join(" • ")}`
+      );
+    } else {
+      toast.error(
+        `Không thể nạp lại đơn ${historyInv.code}: các thuốc (${skippedNames.join(", ")}) đã hết tồn hoặc ngừng kinh doanh.`
+      );
+    }
   }
 
   function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -444,16 +783,21 @@ export function PosClient({
     const raw = search.trim();
     if (!raw) return;
 
-    const exactCodeMatch = medicines.find(
-      (m) => m.code.toLowerCase() === raw.toLowerCase()
-    );
+    const rawLower = raw.toLowerCase();
+    // Ưu tiên khớp chính xác mã vạch (Barcode) -> mã thuốc (code) -> kết quả lọc duy nhất
     const target =
-      exactCodeMatch ??
+      barcodeMap.get(rawLower) ??
+      codeMap.get(rawLower) ??
       (filteredMedicines.length === 1 ? filteredMedicines[0] : null);
 
     if (target) {
       addToCart(target);
       setSearch("");
+      setDisplayLimit(POS_MEDICINE_PAGE_SIZE);
+      searchInputRef.current?.focus();
+    } else {
+      toast.error(`Không tìm thấy thuốc khớp mã "${raw}".`);
+      searchInputRef.current?.select();
     }
   }
 
@@ -524,10 +868,10 @@ export function PosClient({
     );
 
     setInvoices((prev) =>
-      [createdInvoice, ...prev.filter((inv) => inv.id !== createdInvoice.id)].slice(
-        0,
-        30
-      )
+      [
+        createdInvoice,
+        ...prev.filter((inv) => inv.id !== createdInvoice.id),
+      ].slice(0, 30)
     );
   }
 
@@ -546,6 +890,11 @@ export function PosClient({
       return;
     }
 
+    if (discountError) {
+      toast.error(discountError);
+      return;
+    }
+
     const normalizedCart = cart.map((item) => {
       const draft = qtyDrafts[item.medicineId];
       if (draft === undefined) return item;
@@ -561,9 +910,12 @@ export function PosClient({
     });
 
     if (Object.keys(qtyDrafts).length > 0) {
-      setCart(normalizedCart);
+      patchActiveTab({ cart: normalizedCart });
       setQtyDrafts({});
     }
+
+    const completedTabId = activeTab.id;
+    const finalDiscount = Math.max(0, Math.trunc(rawDiscountAmount));
 
     setSubmitting(true);
     try {
@@ -571,7 +923,9 @@ export function PosClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          customerId: customerId ?? null,
           customerName: customerName.trim() || "Khách lẻ",
+          discountAmount: finalDiscount,
           paymentMethod,
           note: note.trim() || null,
           items: normalizedCart,
@@ -586,13 +940,20 @@ export function PosClient({
       }
 
       const createdInvoice = data.invoice as SaleInvoiceDTO;
-      setCart([]);
       setQtyDrafts({});
-      setCustomerName("");
-      setNote("");
-      setPaymentMethod("CASH");
-      setCustomerPaid("");
       applySoldInvoiceLocally(createdInvoice);
+
+      // Xóa tab đã thanh toán & chuyển sang tab còn lại (hoặc reset Đơn 1)
+      setOrderTabs((prev) => {
+        if (prev.length <= 1) {
+          setActiveTabId("order-1");
+          return [createOrderTab("order-1", "Đơn 1")];
+        }
+        const remaining = prev.filter((t) => t.id !== completedTabId);
+        setActiveTabId(remaining[0].id);
+        return remaining;
+      });
+
       setViewingInvoice(createdInvoice);
       toast.success(
         `Đã lập hóa đơn ${createdInvoice.code} (${PAYMENT_METHOD_LABELS[createdInvoice.paymentMethod] ?? "Tiền mặt"}) và tự động trừ kho theo FEFO.`
@@ -655,19 +1016,32 @@ export function PosClient({
     }
   }
 
+  const selectedCustomerState: SelectedCustomerState = {
+    customerId,
+    customerName,
+    customerPhone,
+    customerNote,
+  };
+
   return (
     <div className="space-y-6">
       <div className="space-y-6 print:hidden">
         {/* Khu vực POS 2 cột (tối ưu tablet md 6/6 và desktop lg 7/5) */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-          {/* Cột trái: Danh sách thuốc chọn bán */}
+          {/* Cột trái: Danh sách thuốc chọn bán & Quét mã vạch */}
           <Card className="md:col-span-6 lg:col-span-7">
             <CardHeader className="pb-3">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle className="text-base">Chọn thuốc</CardTitle>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <ScanBarcode className="h-4 w-4 text-primary" />
+                  Chọn thuốc / Quét mã vạch
+                </CardTitle>
                 <span className="hidden sm:inline-block text-[11px] text-muted-foreground">
-                  Phím tắt: <kbd className="rounded border px-1 py-0.5 font-mono">F2</kbd> tìm •{" "}
-                  <kbd className="rounded border px-1 py-0.5 font-mono">F9</kbd> thanh toán
+                  Phím tắt:{" "}
+                  <kbd className="rounded border px-1 py-0.5 font-mono">F2</kbd>{" "}
+                  quét/tìm •{" "}
+                  <kbd className="rounded border px-1 py-0.5 font-mono">F9</kbd>{" "}
+                  thanh toán
                 </span>
               </div>
               <div className="relative mt-2">
@@ -680,14 +1054,14 @@ export function PosClient({
                     setDisplayLimit(POS_MEDICINE_PAGE_SIZE);
                   }}
                   onKeyDown={handleSearchKeyDown}
-                  placeholder="Tìm mã, tên thuốc, hoạt chất (gõ không dấu, Enter để thêm)..."
+                  placeholder="Quét mã vạch (Barcode), nhập mã thuốc, tên hoặc hoạt chất + Enter..."
                   className="pl-9"
                 />
               </div>
             </CardHeader>
 
             <CardContent className="pt-0">
-              <div className="divide-y divide-border max-h-[540px] overflow-y-auto pr-1">
+              <div className="divide-y divide-border max-h-[580px] overflow-y-auto pr-1">
                 {visibleMedicines.length === 0 ? (
                   <div className="py-10 text-center text-sm text-muted-foreground">
                     Không tìm thấy thuốc phù hợp.
@@ -712,6 +1086,11 @@ export function PosClient({
                               <span className="font-medium text-sm truncate">
                                 {med.name}
                               </span>
+                              {med.barcode && (
+                                <span className="font-mono text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                                  {med.barcode}
+                                </span>
+                              )}
                               {inCartQty > 0 && (
                                 <Badge variant="default">
                                   Trong giỏ: {inCartQty}
@@ -782,21 +1161,103 @@ export function PosClient({
             </CardContent>
           </Card>
 
-          {/* Cột phải: Giỏ hàng & Thanh toán FEFO */}
+          {/* Cột phải: Treo đơn (Tabs) + Giỏ hàng + Khách quen + Giảm giá & Thanh toán */}
           <Card className="md:col-span-6 lg:col-span-5 md:sticky md:top-20">
-            <CardHeader className="pb-3">
+            <CardHeader className="pb-3 space-y-2.5">
+              {/* Thanh Tab Treo đơn */}
+              <div className="flex items-center gap-1.5 flex-wrap border-b border-border pb-2.5">
+                {orderTabs.map((tab) => {
+                  const isActive = tab.id === activeTab.id;
+                  const itemCount = tab.cart.reduce(
+                    (sum, c) => sum + c.quantity,
+                    0
+                  );
+                  return (
+                    <div
+                      key={tab.id}
+                      className={`inline-flex items-center rounded-md border text-xs font-medium transition-colors ${
+                        isActive
+                          ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                          : "border-border bg-muted/40 text-muted-foreground hover:bg-muted"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchTab(tab.id)}
+                        className="px-2.5 py-1 flex items-center gap-1.5 cursor-pointer"
+                        title={
+                          tab.customerName
+                            ? `${tab.label} — ${tab.customerName}`
+                            : tab.label
+                        }
+                      >
+                        <span>{tab.label}</span>
+                        {itemCount > 0 && (
+                          <span
+                            className={`rounded-full px-1.5 py-0 text-[10px] font-semibold ${
+                              isActive
+                                ? "bg-white/25 text-primary-foreground"
+                                : "bg-primary/15 text-primary"
+                            }`}
+                          >
+                            {itemCount}
+                          </span>
+                        )}
+                      </button>
+                      {(orderTabs.length > 1 || itemCount > 0) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCloseTab(tab.id);
+                          }}
+                          className={`pr-1.5 pl-0.5 py-1 cursor-pointer transition-opacity ${
+                            isActive
+                              ? "text-primary-foreground/80 hover:text-primary-foreground"
+                              : "text-muted-foreground hover:text-destructive"
+                          }`}
+                          aria-label={`Đóng ${tab.label}`}
+                          title={
+                            orderTabs.length > 1
+                              ? `Đóng ${tab.label}`
+                              : `Xóa trắng ${tab.label}`
+                          }
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {orderTabs.length < MAX_HELD_ORDERS && (
+                  <button
+                    type="button"
+                    onClick={handleAddHeldTab}
+                    className="inline-flex items-center gap-1 rounded-md border border-dashed border-primary/50 px-2 py-1 text-xs font-medium text-primary hover:bg-primary/5 cursor-pointer transition-colors"
+                    title="Treo đơn hiện tại và mở thêm giỏ mới (tối đa 5 đơn)"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Treo đơn
+                  </button>
+                )}
+              </div>
+
               <div className="flex items-center justify-between">
                 <CardTitle className="text-base flex items-center gap-2">
                   <ShoppingCart className="h-4 w-4 text-primary" />
-                  Hóa đơn bán lẻ
+                  Hóa đơn bán lẻ ({activeTab.label})
                 </CardTitle>
                 {cart.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
-                      setCart([]);
                       setQtyDrafts({});
-                      setCustomerPaid("");
+                      patchActiveTab({
+                        cart: [],
+                        discountAmount: "0",
+                        customerPaid: "",
+                      });
                     }}
                     className="text-xs text-muted-foreground hover:text-destructive cursor-pointer"
                   >
@@ -812,39 +1273,36 @@ export function PosClient({
                 onSubmit={handleCheckout}
                 className="space-y-4"
               >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="pos-customer">Khách hàng</Label>
-                    <Input
-                      id="pos-customer"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      onKeyDown={preventEnterSubmit}
-                      placeholder="Khách lẻ"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="pos-note">Ghi chú</Label>
-                    <Input
-                      id="pos-note"
-                      value={note}
-                      onChange={(e) => setNote(e.target.value)}
-                      onKeyDown={preventEnterSubmit}
-                      placeholder="VD: Đơn bác sĩ kê..."
-                    />
-                  </div>
+                {/* Bộ chọn Khách quen / Khách lẻ + Cảnh báo dị ứng + Lịch sử mua */}
+                <CustomerSelector
+                  value={selectedCustomerState}
+                  onChange={(nextCustomer) => patchActiveTab(nextCustomer)}
+                  onRebuyInvoice={handleRebuyInvoice}
+                />
+
+                <div className="space-y-1">
+                  <Label htmlFor="pos-note" className="text-xs">
+                    Ghi chú đơn hàng
+                  </Label>
+                  <Input
+                    id="pos-note"
+                    value={note}
+                    onChange={(e) => patchActiveTab({ note: e.target.value })}
+                    onKeyDown={preventEnterSubmit}
+                    placeholder="VD: Đơn bác sĩ kê, uống sau ăn..."
+                    className="h-8 text-xs"
+                  />
                 </div>
 
                 {/* Danh sách mặt hàng trong giỏ */}
                 {cartDetails.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
-                    Chưa có thuốc nào trong hóa đơn.
+                  <div className="rounded-lg border border-dashed border-border py-8 text-center text-sm text-muted-foreground">
+                    Chưa có thuốc nào trong {activeTab.label}.
                     <br />
-                    Chọn thuốc ở danh sách bên trái (hoặc nhấn F2) để thêm vào
-                    giỏ.
+                    Quét mã vạch hoặc chọn thuốc bên trái (phím F2).
                   </div>
                 ) : (
-                  <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
+                  <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
                     {cartDetails.map((line) => (
                       <div
                         key={line.medicine.id}
@@ -955,15 +1413,106 @@ export function PosClient({
                   </div>
                 )}
 
-                {/* Tổng tiền, Phương thức thanh toán, Khách đưa / Tiền thừa & Nút thanh toán */}
+                {/* Tạm tính, Giảm giá/Làm tròn, Thành tiền, Phương thức TT, VietQR & Nút thanh toán */}
                 <div className="border-t border-border pt-3 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-medium text-muted-foreground">
-                      Tổng thanh toán
-                    </span>
-                    <span className="text-xl font-bold text-primary">
-                      {formatVND(totalAmount)}
-                    </span>
+                  {/* Tạm tính & Giảm giá / Làm tròn */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span>Tạm tính</span>
+                      <span className="font-medium text-foreground">
+                        {formatVND(subtotalAmount)}
+                      </span>
+                    </div>
+
+                    {cart.length > 0 && (
+                      <div className="rounded-lg border border-border bg-muted/20 p-2.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label
+                            htmlFor="pos-discount"
+                            className="text-xs flex items-center gap-1.5 shrink-0"
+                          >
+                            <Tag className="h-3.5 w-3.5 text-primary" />
+                            Giảm giá / Làm tròn
+                          </Label>
+                          <CurrencyInput
+                            id="pos-discount"
+                            value={discountAmountStr}
+                            onValueChange={(v) =>
+                              patchActiveTab({ discountAmount: v })
+                            }
+                            onKeyDown={preventEnterSubmit}
+                            placeholder="0"
+                            className="h-8 w-36 text-xs font-medium"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {roundDownThousandDiscount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchActiveTab({
+                                  discountAmount: String(
+                                    roundDownThousandDiscount
+                                  ),
+                                })
+                              }
+                              className="rounded border border-primary/40 bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 cursor-pointer"
+                            >
+                              Làm tròn xuống nghìn (-
+                              {roundDownThousandDiscount.toLocaleString("vi-VN")}
+                              đ →{" "}
+                              {(
+                                subtotalAmount - roundDownThousandDiscount
+                              ).toLocaleString("vi-VN")}
+                              đ)
+                            </button>
+                          )}
+
+                          {roundDown5kDiscount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchActiveTab({
+                                  discountAmount: String(roundDown5kDiscount),
+                                })
+                              }
+                              className="rounded border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted cursor-pointer"
+                            >
+                              Tròn 5k (-
+                              {roundDown5kDiscount.toLocaleString("vi-VN")}đ)
+                            </button>
+                          )}
+
+                          {rawDiscountAmount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchActiveTab({ discountAmount: "0" })
+                              }
+                              className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground underline hover:text-foreground cursor-pointer"
+                            >
+                              Bỏ giảm
+                            </button>
+                          )}
+                        </div>
+
+                        {discountError && (
+                          <p className="text-[11px] text-red-600 font-medium">
+                            {discountError}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-sm font-medium text-muted-foreground">
+                        Thành tiền
+                      </span>
+                      <span className="text-xl font-bold text-primary">
+                        {formatVND(totalAmount)}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Chọn nhanh phương thức thanh toán */}
@@ -974,7 +1523,9 @@ export function PosClient({
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => setPaymentMethod("CASH")}
+                        onClick={() =>
+                          patchActiveTab({ paymentMethod: "CASH" })
+                        }
                         className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
                           paymentMethod === "CASH"
                             ? "border-primary bg-primary text-primary-foreground shadow-xs"
@@ -986,10 +1537,12 @@ export function PosClient({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setPaymentMethod("TRANSFER");
-                          setCustomerPaid("");
-                        }}
+                        onClick={() =>
+                          patchActiveTab({
+                            paymentMethod: "TRANSFER",
+                            customerPaid: "",
+                          })
+                        }
                         className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
                           paymentMethod === "TRANSFER"
                             ? "border-primary bg-primary text-primary-foreground shadow-xs"
@@ -1015,7 +1568,9 @@ export function PosClient({
                         <CurrencyInput
                           id="pos-customer-paid"
                           value={customerPaid}
-                          onValueChange={setCustomerPaid}
+                          onValueChange={(v) =>
+                            patchActiveTab({ customerPaid: v })
+                          }
                           onKeyDown={preventEnterSubmit}
                           placeholder="0"
                           className="h-8 w-36 text-xs font-medium"
@@ -1025,7 +1580,11 @@ export function PosClient({
                       <div className="flex flex-wrap gap-1">
                         <button
                           type="button"
-                          onClick={() => setCustomerPaid(String(totalAmount))}
+                          onClick={() =>
+                            patchActiveTab({
+                              customerPaid: String(totalAmount),
+                            })
+                          }
                           className="rounded border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted cursor-pointer"
                         >
                           Đủ
@@ -1034,7 +1593,9 @@ export function PosClient({
                           <button
                             key={amt}
                             type="button"
-                            onClick={() => setCustomerPaid(String(amt))}
+                            onClick={() =>
+                              patchActiveTab({ customerPaid: String(amt) })
+                            }
                             className="rounded border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted cursor-pointer"
                           >
                             {amt / 1000}k
@@ -1043,7 +1604,9 @@ export function PosClient({
                         {hasPaidInput && (
                           <button
                             type="button"
-                            onClick={() => setCustomerPaid("")}
+                            onClick={() =>
+                              patchActiveTab({ customerPaid: "" })
+                            }
                             className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground underline hover:text-foreground cursor-pointer"
                           >
                             Xóa
@@ -1136,7 +1699,12 @@ export function PosClient({
                     type="submit"
                     className="w-full"
                     size="lg"
-                    disabled={submitting || cart.length === 0 || hasStockError}
+                    disabled={
+                      submitting ||
+                      cart.length === 0 ||
+                      hasStockError ||
+                      Boolean(discountError)
+                    }
                   >
                     <Receipt className="h-4 w-4" />
                     {submitting ? "Đang xử lý..." : "Thanh toán (F9)"}
@@ -1213,6 +1781,11 @@ export function PosClient({
                         <TableCell>
                           <div className="text-sm font-medium">
                             {inv.customerName}
+                            {inv.customerPhone && (
+                              <span className="ml-1.5 text-xs font-mono font-normal text-muted-foreground">
+                                ({inv.customerPhone})
+                              </span>
+                            )}
                           </div>
                           {inv.note && (
                             <div className="text-xs text-muted-foreground truncate max-w-xs">
@@ -1240,12 +1813,21 @@ export function PosClient({
                         <TableCell className="text-right text-xs">
                           {inv.items.length} dòng
                         </TableCell>
-                        <TableCell
-                          className={`text-right font-semibold text-sm whitespace-nowrap ${
-                            isVoided ? "line-through text-muted-foreground" : ""
-                          }`}
-                        >
-                          {formatVND(inv.totalAmount)}
+                        <TableCell className="text-right whitespace-nowrap">
+                          <div
+                            className={`font-semibold text-sm ${
+                              isVoided
+                                ? "line-through text-muted-foreground"
+                                : ""
+                            }`}
+                          >
+                            {formatVND(inv.totalAmount)}
+                          </div>
+                          {inv.discountAmount > 0 && (
+                            <div className="text-[10px] text-amber-700">
+                              Đã giảm {formatVND(inv.discountAmount)}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="text-right whitespace-nowrap">
                           <Button
@@ -1308,7 +1890,12 @@ export function PosClient({
             </div>
             <div className="flex justify-between gap-2">
               <span>Khách hàng:</span>
-              <span className="font-medium">{viewingInvoice.customerName}</span>
+              <span className="font-medium">
+                {viewingInvoice.customerName}
+                {viewingInvoice.customerPhone
+                  ? ` (${viewingInvoice.customerPhone})`
+                  : ""}
+              </span>
             </div>
             <div className="flex justify-between gap-2">
               <span>Thanh toán:</span>
@@ -1377,9 +1964,21 @@ export function PosClient({
             </tbody>
           </table>
 
-          <div className="flex justify-between items-center pt-2 border-t border-black text-xs font-bold">
-            <span>TỔNG THANH TOÁN:</span>
-            <span>{formatVND(viewingInvoice.totalAmount)}</span>
+          <div className="pt-2 border-t border-black space-y-0.5 text-[11px]">
+            <div className="flex justify-between items-center">
+              <span>Tạm tính:</span>
+              <span>{formatVND(viewingInvoice.subtotalAmount)}</span>
+            </div>
+            {viewingInvoice.discountAmount > 0 && (
+              <div className="flex justify-between items-center">
+                <span>Giảm giá:</span>
+                <span>-{formatVND(viewingInvoice.discountAmount)}</span>
+              </div>
+            )}
+            <div className="flex justify-between items-center pt-1 text-xs font-bold">
+              <span>THÀNH TIỀN:</span>
+              <span>{formatVND(viewingInvoice.totalAmount)}</span>
+            </div>
           </div>
 
           {viewingInvoiceQrUrl && (
@@ -1434,7 +2033,11 @@ export function PosClient({
             )}
           </div>
           <DialogDescription>
-            Khách hàng: {viewingInvoice?.customerName} • Thời gian:{" "}
+            Khách hàng: {viewingInvoice?.customerName}
+            {viewingInvoice?.customerPhone
+              ? ` (${viewingInvoice.customerPhone})`
+              : ""}{" "}
+            • Thời gian:{" "}
             {viewingInvoice ? formatDateTime(viewingInvoice.saleDate) : ""}
             {viewingInvoice?.createdByName
               ? ` • Người lập: ${viewingInvoice.createdByName}`
@@ -1511,17 +2114,31 @@ export function PosClient({
             </Table>
           </div>
 
-          <div className="flex justify-between items-center pt-2 border-t border-border text-sm">
-            <span className="font-medium">Tổng tiền thanh toán:</span>
-            <span
-              className={`text-base font-bold ${
-                viewingInvoice?.status === "VOIDED"
-                  ? "line-through text-muted-foreground"
-                  : "text-primary"
-              }`}
-            >
-              {viewingInvoice ? formatVND(viewingInvoice.totalAmount) : ""}
-            </span>
+          <div className="pt-2 border-t border-border space-y-1 text-sm">
+            <div className="flex justify-between items-center text-xs text-muted-foreground">
+              <span>Tạm tính:</span>
+              <span>
+                {viewingInvoice ? formatVND(viewingInvoice.subtotalAmount) : ""}
+              </span>
+            </div>
+            {viewingInvoice && viewingInvoice.discountAmount > 0 && (
+              <div className="flex justify-between items-center text-xs text-amber-700">
+                <span>Giảm giá / Làm tròn:</span>
+                <span>-{formatVND(viewingInvoice.discountAmount)}</span>
+              </div>
+            )}
+            <div className="flex justify-between items-center pt-1">
+              <span className="font-medium">Thành tiền thanh toán:</span>
+              <span
+                className={`text-base font-bold ${
+                  viewingInvoice?.status === "VOIDED"
+                    ? "line-through text-muted-foreground"
+                    : "text-primary"
+                }`}
+              >
+                {viewingInvoice ? formatVND(viewingInvoice.totalAmount) : ""}
+              </span>
+            </div>
           </div>
 
           {viewingInvoiceQrUrl && viewingInvoice && (
@@ -1598,9 +2215,10 @@ export function PosClient({
         <DialogHeader onClose={() => !voiding && setVoidTarget(null)}>
           <DialogTitle>Xác nhận hủy hóa đơn</DialogTitle>
           <DialogDescription>
-            Hủy hóa đơn <strong className="font-mono">{voidTarget?.code}</strong>{" "}
-            sẽ hoàn trả toàn bộ số lượng thuốc về đúng từng lô đã xuất và loại
-            trừ khỏi doanh thu.
+            Hủy hóa đơn{" "}
+            <strong className="font-mono">{voidTarget?.code}</strong> sẽ hoàn
+            trả toàn bộ số lượng thuốc về đúng từng lô đã xuất và loại trừ khỏi
+            doanh thu.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleConfirmVoid}>

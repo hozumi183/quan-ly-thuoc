@@ -36,6 +36,7 @@ export async function getMedicinesWithStock(params?: {
       ? {
           OR: [
             { code: { contains: q, mode: "insensitive" } },
+            { barcode: { contains: q, mode: "insensitive" } },
             { name: { contains: q, mode: "insensitive" } },
             { activeIngredient: { contains: q, mode: "insensitive" } },
           ],
@@ -119,6 +120,7 @@ export async function getMedicinesWithStock(params?: {
     const medDto: MedicineWithStockDTO = {
       id: med.id,
       code: med.code,
+      barcode: med.barcode ?? null,
       name: med.name,
       activeIngredient: med.activeIngredient,
       unit: med.unit,

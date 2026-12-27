@@ -129,7 +129,7 @@ export function MedicinesClient({
       }
       if (!nq) return true;
       return normalizeVietnamese(
-        `${m.code} ${m.name} ${m.activeIngredient}`
+        `${m.code} ${m.barcode ?? ""} ${m.name} ${m.activeIngredient}`
       ).includes(nq);
     });
   }, [medicines, search, statusFilter]);
@@ -218,7 +218,7 @@ export function MedicinesClient({
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm mã, tên thuốc, hoạt chất..."
+                placeholder="Tìm mã thuốc, mã vạch, tên thuốc, hoạt chất..."
                 className="pl-9"
               />
             </div>
@@ -297,7 +297,12 @@ export function MedicinesClient({
                 filteredMedicines.map((med) => (
                   <TableRow key={med.id}>
                     <TableCell className="font-mono text-xs font-semibold text-primary">
-                      {med.code}
+                      <div>{med.code}</div>
+                      {med.barcode && (
+                        <div className="text-[10px] font-normal text-muted-foreground">
+                          BC: {med.barcode}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="font-medium text-foreground">

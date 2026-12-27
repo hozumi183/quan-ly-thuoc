@@ -330,6 +330,7 @@ export async function getImportPageData(options?: {
       select: {
         id: true,
         code: true,
+        barcode: true,
         name: true,
         activeIngredient: true,
         unit: true,

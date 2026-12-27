@@ -153,6 +153,7 @@ export interface SupplierDTO {
 export interface MedicineOptionDTO {
   id: string;
   code: string;
+  barcode?: string | null;
   name: string;
   activeIngredient: string;
   unit: string;

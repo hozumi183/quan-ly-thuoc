@@ -36,6 +36,7 @@ export function MedicineFormDialog({
   const isUnitLocked = Boolean(editingMedicine?.hasActivity);
 
   const [code, setCode] = useState("");
+  const [barcode, setBarcode] = useState("");
   const [name, setName] = useState("");
   const [activeIngredient, setActiveIngredient] = useState("");
   const [unit, setUnit] = useState("Hộp");
@@ -50,6 +51,7 @@ export function MedicineFormDialog({
     setError(null);
     if (editingMedicine) {
       setCode(editingMedicine.code);
+      setBarcode(editingMedicine.barcode ?? "");
       setName(editingMedicine.name);
       setActiveIngredient(editingMedicine.activeIngredient);
       setUnit(editingMedicine.unit);
@@ -58,6 +60,7 @@ export function MedicineFormDialog({
       setMinStock(String(editingMedicine.minStock));
     } else {
       setCode(suggestedCode);
+      setBarcode("");
       setName("");
       setActiveIngredient("");
       setUnit("Hộp");
@@ -75,6 +78,7 @@ export function MedicineFormDialog({
     try {
       const payload = {
         code: code.trim().toUpperCase(),
+        barcode: barcode.trim() || null,
         name: name.trim(),
         activeIngredient: activeIngredient.trim(),
         unit: unit.trim(),
@@ -151,6 +155,22 @@ export function MedicineFormDialog({
                 required
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="med-barcode">Mã vạch (Barcode — tùy chọn)</Label>
+            <Input
+              id="med-barcode"
+              value={barcode}
+              onChange={(e) => setBarcode(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                }
+              }}
+              placeholder="Quét mã vạch EAN-13 trên vỏ hộp hoặc để trống..."
+              maxLength={64}
+            />
           </div>
 
           <div className="space-y-1.5">

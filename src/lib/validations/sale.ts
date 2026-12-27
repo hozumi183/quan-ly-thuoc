@@ -24,12 +24,26 @@ export const saleItemInputSchema = z.object({
 });
 
 export const createSaleInvoiceSchema = z.object({
+  customerId: z
+    .string()
+    .trim()
+    .max(50, "Mã định danh khách hàng không hợp lệ")
+    .optional()
+    .nullable()
+    .transform((v) => (v && v.length > 0 ? v : null)),
   customerName: z
     .string()
     .trim()
     .max(150, "Tên khách hàng quá dài")
     .optional()
     .transform((v) => (v && v.length > 0 ? v : "Khách lẻ")),
+  discountAmount: z.coerce
+    .number()
+    .int("Số tiền giảm giá phải là số nguyên (VNĐ)")
+    .min(0, "Số tiền giảm giá không được âm")
+    .max(1_000_000_000, "Số tiền giảm giá quá lớn")
+    .optional()
+    .default(0),
   paymentMethod: z.enum(PAYMENT_METHODS).optional().default("CASH"),
   note: z.string().trim().max(500).optional().nullable(),
   items: z
@@ -48,8 +62,10 @@ export const voidSaleInvoiceSchema = z.object({
 
 export type CreateSaleInvoiceInput = Omit<
   z.infer<typeof createSaleInvoiceSchema>,
-  "paymentMethod"
+  "paymentMethod" | "discountAmount" | "customerId"
 > & {
+  customerId?: string | null;
+  discountAmount?: number;
   paymentMethod?: PaymentMethod;
 };
 
@@ -65,6 +81,7 @@ export interface PosBatchDTO {
 export interface PosMedicineDTO {
   id: string;
   code: string;
+  barcode: string | null;
   name: string;
   activeIngredient: string;
   unit: string;
@@ -93,8 +110,12 @@ export interface SaleInvoiceItemDTO {
 export interface SaleInvoiceDTO {
   id: string;
   code: string;
+  customerId: string | null;
   customerName: string;
+  customerPhone?: string | null;
   saleDate: string;
+  subtotalAmount: number;
+  discountAmount: number;
   totalAmount: number;
   paymentMethod: PaymentMethod;
   status: InvoiceStatus;

@@ -9,6 +9,7 @@ import {
   PackagePlus,
   Eye,
   Calendar,
+  ScanBarcode,
 } from "lucide-react";
 import type {
   ImportReceiptDTO,
@@ -88,6 +89,7 @@ export function ImportsClient({
   const [importDate, setImportDate] = useState(getTodayInputValueVn);
   const [note, setNote] = useState("");
   const [rows, setRows] = useState<DraftImportRow[]>([createEmptyRow()]);
+  const [barcodeScan, setBarcodeScan] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [viewingReceipt, setViewingReceipt] = useState<ImportReceiptDTO | null>(
@@ -162,6 +164,49 @@ export function ImportsClient({
 
   function addRow() {
     setRows((prev) => [...prev, createEmptyRow()]);
+  }
+
+  function handleBarcodeScanKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const raw = barcodeScan.trim().toLowerCase();
+    if (!raw) return;
+
+    const matched = medicines.find(
+      (m) =>
+        (m.barcode && m.barcode.toLowerCase() === raw) ||
+        m.code.toLowerCase() === raw
+    );
+
+    if (!matched) {
+      toast.error(`Không tìm thấy thuốc khớp mã vạch / mã "${barcodeScan.trim()}".`);
+      return;
+    }
+
+    setRows((prev) => {
+      const emptyIdx = prev.findIndex((r) => !r.medicineId);
+      if (emptyIdx !== -1) {
+        return prev.map((r, idx) =>
+          idx === emptyIdx
+            ? {
+                ...r,
+                medicineId: matched.id,
+                unitPrice: String(matched.importPrice),
+              }
+            : r
+        );
+      }
+      return [
+        ...prev,
+        {
+          ...createEmptyRow(),
+          medicineId: matched.id,
+          unitPrice: String(matched.importPrice),
+        },
+      ];
+    });
+    setBarcodeScan("");
+    toast.success(`Đã chọn "${matched.name}" (${matched.code}) vào phiếu nhập.`);
   }
 
   function removeRow(key: string) {
@@ -304,17 +349,29 @@ export function ImportsClient({
 
             {/* Bảng chi tiết các dòng thuốc nhập */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label>Danh sách thuốc nhập kho *</Label>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={addRow}
-                >
-                  <Plus className="h-4 w-4" />
-                  Thêm dòng thuốc
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-64">
+                    <ScanBarcode className="h-4 w-4 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <Input
+                      value={barcodeScan}
+                      onChange={(e) => setBarcodeScan(e.target.value)}
+                      onKeyDown={handleBarcodeScanKeyDown}
+                      placeholder="Quét mã vạch / mã thuốc + Enter..."
+                      className="h-8 pl-8 text-xs"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addRow}
+                  >
+                    <Plus className="h-4 w-4" />
+                    Thêm dòng thuốc
+                  </Button>
+                </div>
               </div>
 
               <div className="rounded-lg border border-border overflow-x-auto">

@@ -39,7 +39,7 @@ export function MedicineCombobox({
       medicines.map((m) => ({
         med: m,
         searchBlob: normalizeVietnamese(
-          `${m.code} ${m.name} ${m.activeIngredient} ${m.unit}`
+          `${m.code} ${m.barcode ?? ""} ${m.name} ${m.activeIngredient} ${m.unit}`
         ),
       })),
     [medicines]
@@ -98,7 +98,15 @@ export function MedicineCombobox({
       setHighlightIdx((prev) => Math.max(prev - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const chosen = visibleItems[highlightIdx];
+      const raw = query.trim().toLowerCase();
+      const exactMatch = raw
+        ? medicines.find(
+            (m) =>
+              (m.barcode && m.barcode.toLowerCase() === raw) ||
+              m.code.toLowerCase() === raw
+          )
+        : undefined;
+      const chosen = exactMatch ?? visibleItems[highlightIdx];
       if (chosen) selectMedicine(chosen.id);
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -138,7 +146,7 @@ export function MedicineCombobox({
                 setHighlightIdx(0);
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Gõ tên, mã hoặc hoạt chất (không dấu)..."
+              placeholder="Gõ tên, mã, mã vạch hoặc hoạt chất..."
               className="w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground"
             />
             {query && (
@@ -186,6 +194,7 @@ export function MedicineCombobox({
                       </div>
                       <div className="truncate text-[11px] text-muted-foreground">
                         {m.activeIngredient}
+                        {m.barcode ? ` • BC: ${m.barcode}` : ""}
                       </div>
                     </div>
                     {isSelected && (
