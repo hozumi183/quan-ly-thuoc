@@ -67,7 +67,15 @@ export interface CustomerInvoiceHistoryItemDTO {
   medicineCode: string;
   medicineName: string;
   medicineUnit: string;
+  /** Tổng số lượng theo đơn vị gốc (base unit) */
   quantity: number;
+  /** Tên đơn vị đã chọn lúc mua (VD: "Hộp", "Vỉ", hoặc đơn vị gốc) */
+  unitName: string;
+  /** Hệ số quy đổi về đơn vị gốc (>= 1) */
+  conversionRate: number;
+  /** Số lượng theo đơn vị đã chọn lúc mua */
+  inputQuantity: number;
+  /** Đơn giá theo đúng đơn vị đã chọn lúc mua */
   unitPrice: number;
   subtotal: number;
 }

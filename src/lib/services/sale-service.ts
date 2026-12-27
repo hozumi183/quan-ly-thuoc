@@ -594,11 +594,13 @@ export async function voidSaleInvoice(
 
 export async function getPosPageData(options?: {
   includeUnitCost?: boolean;
+  createdById?: string;
 }): Promise<{
   medicines: PosMedicineDTO[];
   recentInvoices: SaleInvoiceDTO[];
 }> {
   const includeUnitCost = options?.includeUnitCost ?? false;
+  const createdById = options?.createdById;
   const todayExpiry = getTodayDateOnlyUtc();
 
   const [rawMedicines, rawInvoices] = await Promise.all([
@@ -616,6 +618,7 @@ export async function getPosPageData(options?: {
       },
     }),
     prisma.saleInvoice.findMany({
+      where: createdById ? { createdById } : undefined,
       orderBy: [{ saleDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       take: 30,
       include: {

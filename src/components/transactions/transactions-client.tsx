@@ -241,23 +241,30 @@ export function TransactionsClient({
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-border">
             <div className="flex flex-wrap gap-2">
               {(
-                [
-                  { key: "ALL", label: "Tất cả" },
-                  { key: "IMPORT", label: "Nhập mới" },
-                  { key: "OPENING_STOCK", label: "Tồn đầu kỳ" },
-                  { key: "AUDIT", label: "Kiểm kê" },
-                  { key: "EXPORT", label: "Xuất bán" },
-                  { key: "VOID", label: "Hủy hóa đơn" },
-                ] as { key: TypeFilter; label: string }[]
-              ).map((tab) => {
-                const active = type === tab.key;
+                isAdmin
+                  ? [
+                      { key: "ALL", label: "Tất cả" },
+                      { key: "IMPORT", label: "Nhập mới" },
+                      { key: "OPENING_STOCK", label: "Tồn đầu kỳ" },
+                      { key: "AUDIT", label: "Kiểm kê" },
+                      { key: "EXPORT", label: "Xuất bán" },
+                      { key: "VOID", label: "Hủy hóa đơn" },
+                    ]
+                  : [
+                      { key: "ALL", label: "Tất cả" },
+                      { key: "EXPORT", label: "Xuất bán" },
+                      { key: "VOID", label: "Hủy hóa đơn" },
+                    ]
+              ).map((tab: { key: string; label: string }) => {
+                const tabKey = tab.key as TypeFilter;
+                const active = type === tabKey;
                 return (
                   <button
-                    key={tab.key}
+                    key={tabKey}
                     type="button"
                     onClick={() => {
-                      setType(tab.key);
-                      void applyFilters({ type: tab.key });
+                      setType(tabKey);
+                      void applyFilters({ type: tabKey });
                     }}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                       active
@@ -310,50 +317,68 @@ export function TransactionsClient({
       </Card>
 
       {/* Tóm tắt theo bộ lọc hiện tại */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div
+        className={`grid gap-3 sm:grid-cols-2 ${
+          isAdmin ? "lg:grid-cols-4" : "lg:grid-cols-2"
+        }`}
+      >
         <Card>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground">
-              Tổng số dòng giao dịch
+              {isAdmin
+                ? "Tổng số dòng giao dịch"
+                : "Tổng số dòng giao dịch của bạn"}
             </p>
             <p className="text-xl font-bold mt-1">{summary.totalCount}</p>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              {summary.importCount} nhập mới • {summary.openingCount} đầu kỳ •{" "}
-              {summary.auditCount} kiểm kê • {summary.exportCount} xuất bán
-              {summary.voidCount > 0 ? ` • ${summary.voidCount} hủy HĐ` : ""}
+              {isAdmin ? (
+                <>
+                  {summary.importCount} nhập mới • {summary.openingCount} đầu kỳ
+                  {" • "}
+                  {summary.auditCount} kiểm kê • {summary.exportCount} xuất bán
+                  {summary.voidCount > 0 ? ` • ${summary.voidCount} hủy HĐ` : ""}
+                </>
+              ) : (
+                <>
+                  {summary.exportCount} xuất bán
+                  {summary.voidCount > 0 ? ` • ${summary.voidCount} hủy HĐ` : ""}
+                </>
+              )}
             </p>
-            {summary.auditCount > 0 && (
-              <p className="text-[11px] text-amber-700 mt-0.5 font-medium">
-                Lệch kiểm kê: {summary.totalAuditAmount > 0 ? "+" : ""}
-                {formatVND(summary.totalAuditAmount)}
-              </p>
-            )}
+            {isAdmin &&
+              summary.auditCount > 0 &&
+              summary.totalAuditAmount !== null && (
+                <p className="text-[11px] text-amber-700 mt-0.5 font-medium">
+                  Lệch kiểm kê: {summary.totalAuditAmount > 0 ? "+" : ""}
+                  {formatVND(summary.totalAuditAmount)}
+                </p>
+              )}
           </CardContent>
         </Card>
+        {isAdmin && (
+          <>
+            <Card>
+              <CardContent className="p-4">
+                <p className="text-xs text-muted-foreground">Nhập hàng mới</p>
+                <p className="text-xl font-bold text-blue-700 mt-1">
+                  {formatVND(summary.totalImportAmount ?? 0)}
+                </p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-4">
+                <p className="text-xs text-muted-foreground">Tồn đầu kỳ</p>
+                <p className="text-xl font-bold text-violet-700 mt-1">
+                  {formatVND(summary.totalOpeningAmount ?? 0)}
+                </p>
+              </CardContent>
+            </Card>
+          </>
+        )}
         <Card>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground">
-              Nhập hàng mới
-            </p>
-            <p className="text-xl font-bold text-blue-700 mt-1">
-              {formatVND(summary.totalImportAmount)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground">
-              Tồn đầu kỳ
-            </p>
-            <p className="text-xl font-bold text-violet-700 mt-1">
-              {formatVND(summary.totalOpeningAmount)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground">
-              Xuất bán (ròng)
+              {isAdmin ? "Xuất bán (ròng)" : "Doanh thu bán hàng của bạn"}
             </p>
             <p className="text-xl font-bold text-primary mt-1">
               {formatVND(summary.totalExportAmount)}

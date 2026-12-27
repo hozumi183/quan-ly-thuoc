@@ -584,9 +584,9 @@ export function CustomerSelector({
                   )}
 
                   <div className="rounded border border-border/70 bg-card divide-y divide-border/60">
-                    {inv.items.map((item) => (
+                    {inv.items.map((item, idx) => (
                       <div
-                        key={item.medicineId}
+                        key={`${item.medicineId}-${item.unitName}-${item.conversionRate}-${idx}`}
                         className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
                       >
                         <div className="min-w-0">
@@ -599,8 +599,13 @@ export function CustomerSelector({
                         </div>
                         <div className="shrink-0 text-right whitespace-nowrap">
                           <span className="font-semibold">
-                            {item.quantity} {item.medicineUnit}
+                            {item.inputQuantity} {item.unitName}
                           </span>
+                          {item.conversionRate > 1 && (
+                            <span className="text-[11px] text-muted-foreground ml-1">
+                              ({item.quantity} {item.medicineUnit})
+                            </span>
+                          )}
                           <span className="text-muted-foreground ml-2">
                             {formatVND(item.subtotal)}
                           </span>

@@ -58,6 +58,17 @@ export function MedicineCombobox({
     [filtered]
   );
 
+  function openDropdown() {
+    setHighlightIdx(0);
+    setOpen(true);
+  }
+
+  function closeDropdown() {
+    setOpen(false);
+    setQuery("");
+    setHighlightIdx(0);
+  }
+
   useEffect(() => {
     if (!open) return;
     const handleOutside = (e: MouseEvent) => {
@@ -66,6 +77,8 @@ export function MedicineCombobox({
         !containerRef.current.contains(e.target as Node)
       ) {
         setOpen(false);
+        setQuery("");
+        setHighlightIdx(0);
       }
     };
     document.addEventListener("mousedown", handleOutside);
@@ -73,18 +86,16 @@ export function MedicineCombobox({
   }, [open]);
 
   useEffect(() => {
-    if (open) {
-      setHighlightIdx(0);
-      setTimeout(() => searchInputRef.current?.focus(), 0);
-    } else {
-      setQuery("");
-    }
+    if (!open) return;
+    const timer = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open]);
 
   function selectMedicine(id: string) {
     onChange(id);
-    setOpen(false);
-    setQuery("");
+    closeDropdown();
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -113,7 +124,7 @@ export function MedicineCombobox({
       if (chosen) selectMedicine(chosen.id);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      setOpen(false);
+      closeDropdown();
     }
   }
 
@@ -122,7 +133,7 @@ export function MedicineCombobox({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => (open ? closeDropdown() : openDropdown())}
         className={cn(
           "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-2.5 py-1 text-left text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 cursor-pointer",
           !selectedMedicine && "text-muted-foreground"

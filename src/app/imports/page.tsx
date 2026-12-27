@@ -5,7 +5,7 @@ import { ImportsClient } from "@/components/imports/imports-client";
 export const dynamic = "force-dynamic";
 
 export default async function ImportsPage() {
-  await requirePageUser();
+  await requirePageUser(["ADMIN"]);
   const { receipts, suppliers, medicines } = await getImportPageData();
 
   return (

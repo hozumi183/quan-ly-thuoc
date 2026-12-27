@@ -13,7 +13,7 @@ import {
 } from "@/lib/services/import-service";
 
 export async function GET(request: NextRequest) {
-  const auth = await requireAuth(["ADMIN", "STAFF"]);
+  const auth = await requireAuth(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -28,16 +28,6 @@ export async function GET(request: NextRequest) {
           )
       : undefined;
 
-    if (
-      validTypes?.includes("OPENING_STOCK") &&
-      auth.session.role !== "ADMIN"
-    ) {
-      return NextResponse.json(
-        { error: "Bạn không có quyền truy cập dữ liệu tồn đầu kỳ." },
-        { status: 403 }
-      );
-    }
-
     const data = await getImportPageData(
       validTypes && validTypes.length > 0 ? { types: validTypes } : undefined
     );
@@ -48,7 +38,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireAuth(["ADMIN", "STAFF"]);
+  const auth = await requireAuth(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -63,16 +53,6 @@ export async function POST(request: NextRequest) {
           fieldErrors: z.flattenError(parsed.error).fieldErrors,
         },
         { status: 400 }
-      );
-    }
-
-    if (
-      parsed.data.type === "OPENING_STOCK" &&
-      auth.session.role !== "ADMIN"
-    ) {
-      return NextResponse.json(
-        { error: "Chỉ Chủ nhà thuốc (ADMIN) mới có quyền nhập tồn đầu kỳ." },
-        { status: 403 }
       );
     }
 

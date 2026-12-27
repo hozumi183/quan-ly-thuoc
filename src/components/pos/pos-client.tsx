@@ -1049,12 +1049,7 @@ export function PosClient({
     const clampedNotes: string[] = [];
     let addedCount = 0;
 
-    const nextCartMap = new Map<string, number>();
-    for (const c of activeTab.cart) {
-      const med = medicineMap.get(c.medicineId);
-      const rate = med ? resolveCartUnit(med, c).conversionRate : 1;
-      nextCartMap.set(c.medicineId, (nextCartMap.get(c.medicineId) ?? 0) + c.quantity * rate);
-    }
+    const nextCart = activeTab.cart.map((c) => ({ ...c }));
 
     for (const item of historyInv.items) {
       const med = medicineMap.get(item.medicineId);
@@ -1063,37 +1058,92 @@ export function PosClient({
         continue;
       }
 
-      const existingQty = nextCartMap.get(med.id) ?? 0;
-      const desiredQty = existingQty + item.quantity;
-      const safeQty = Math.min(desiredQty, med.validStock);
+      // Ưu tiên giữ đúng đơn vị khách từng mua nếu đơn vị đó vẫn còn trong danh mục thuốc hiện tại
+      const matchedUnit =
+        item.conversionRate > 1 && item.unitName
+          ? (med.units ?? []).find(
+              (u) => u.name.toLowerCase() === item.unitName.toLowerCase()
+            )
+          : undefined;
 
-      if (safeQty <= existingQty) {
+      const targetUnitName = matchedUnit ? matchedUnit.name : med.unit;
+      const targetRate = matchedUnit ? matchedUnit.conversionRate : 1;
+      const desiredAddBaseQty = matchedUnit
+        ? item.inputQuantity * matchedUnit.conversionRate
+        : item.quantity;
+
+      const existingIdx = nextCart.findIndex((c) => c.medicineId === med.id);
+      const existing = existingIdx >= 0 ? nextCart[existingIdx] : null;
+      const existingUnit = existing ? resolveCartUnit(med, existing) : null;
+      const existingBaseQty =
+        existing && existingUnit
+          ? existing.quantity * existingUnit.conversionRate
+          : 0;
+      const availableRemaining = Math.max(0, med.validStock - existingBaseQty);
+
+      if (availableRemaining <= 0) {
         skippedNames.push(`${item.medicineName} (đã đủ tồn tối đa)`);
         continue;
       }
 
-      if (desiredQty > med.validStock) {
+      const addedBaseQty = Math.min(desiredAddBaseQty, availableRemaining);
+      if (desiredAddBaseQty > availableRemaining) {
         clampedNotes.push(
           `${med.name} (chỉ còn ${med.validStock} ${med.unit})`
         );
       }
 
-      nextCartMap.set(med.id, safeQty);
+      const totalBaseQty = existingBaseQty + addedBaseQty;
+
+      if (existing && existingUnit) {
+        if (
+          existingUnit.conversionRate > 1 &&
+          totalBaseQty % existingUnit.conversionRate === 0
+        ) {
+          nextCart[existingIdx] = {
+            ...existing,
+            quantity: totalBaseQty / existingUnit.conversionRate,
+            unitName: existingUnit.unitName,
+            conversionRate: existingUnit.conversionRate,
+          };
+        } else if (targetRate > 1 && totalBaseQty % targetRate === 0) {
+          nextCart[existingIdx] = {
+            ...existing,
+            quantity: totalBaseQty / targetRate,
+            unitName: targetUnitName,
+            conversionRate: targetRate,
+          };
+        } else {
+          nextCart[existingIdx] = {
+            ...existing,
+            quantity: totalBaseQty,
+            unitName: med.unit,
+            conversionRate: 1,
+          };
+        }
+      } else if (targetRate > 1 && totalBaseQty % targetRate === 0) {
+        nextCart.push({
+          medicineId: med.id,
+          quantity: totalBaseQty / targetRate,
+          unitName: targetUnitName,
+          conversionRate: targetRate,
+        });
+      } else {
+        nextCart.push({
+          medicineId: med.id,
+          quantity: totalBaseQty,
+          unitName: med.unit,
+          conversionRate: 1,
+        });
+      }
+
       addedCount++;
     }
 
     if (addedCount > 0) {
       setQtyDrafts({});
       patchActiveTab({
-        cart: Array.from(nextCartMap.entries()).map(([medicineId, quantity]) => {
-          const med = medicineMap.get(medicineId);
-          return {
-            medicineId,
-            quantity,
-            unitName: med?.unit,
-            conversionRate: 1,
-          };
-        }),
+        cart: nextCart,
       });
     }
 

@@ -180,7 +180,7 @@ export async function getCustomerRecentInvoices(
     },
   });
 
-  // Gộp các dòng tách lô FEFO của cùng 1 thuốc trong cùng hóa đơn để hiển thị gọn & bán lại chuẩn SL
+  // Gộp các dòng tách lô FEFO của cùng (thuốc + đơn vị bán + đơn giá) trong cùng hóa đơn để giữ đúng đơn vị khách đã mua
   const invoices: CustomerInvoiceHistoryDTO[] = rawInvoices.map((inv) => {
     const grouped = new Map<
       string,
@@ -189,7 +189,9 @@ export async function getCustomerRecentInvoices(
         medicineCode: string;
         medicineName: string;
         medicineUnit: string;
-        quantity: number;
+        unitName: string;
+        conversionRate: number;
+        totalBaseQty: number;
         unitPrice: number;
         subtotal: number;
       }
@@ -199,22 +201,55 @@ export async function getCustomerRecentInvoices(
     for (const item of inv.items) {
       const lineSub = Number(item.subtotal);
       subtotalAmount += lineSub;
-      const existingLine = grouped.get(item.medicineId);
+      const uName = item.unitName?.trim() || item.medicine.unit;
+      const rate = item.conversionRate && item.conversionRate > 0 ? item.conversionRate : 1;
+      const key = `${item.medicineId}|${uName.toLowerCase()}|${rate}|${item.unitPrice}`;
+      const existingLine = grouped.get(key);
       if (existingLine) {
-        existingLine.quantity += item.quantity;
+        existingLine.totalBaseQty += item.quantity;
         existingLine.subtotal += lineSub;
       } else {
-        grouped.set(item.medicineId, {
+        grouped.set(key, {
           medicineId: item.medicineId,
           medicineCode: item.medicine.code,
           medicineName: item.medicine.name,
           medicineUnit: item.medicine.unit,
-          quantity: item.quantity,
+          unitName: uName,
+          conversionRate: rate,
+          totalBaseQty: item.quantity,
           unitPrice: item.unitPrice,
           subtotal: lineSub,
         });
       }
     }
+
+    const items = Array.from(grouped.values()).map((g) => {
+      const isWholeConverted =
+        g.conversionRate > 1 && g.totalBaseQty % g.conversionRate === 0;
+      const effectiveUnitName = isWholeConverted ? g.unitName : g.medicineUnit;
+      const effectiveRate = isWholeConverted ? g.conversionRate : 1;
+      const effectiveInputQty = isWholeConverted
+        ? g.totalBaseQty / g.conversionRate
+        : g.totalBaseQty;
+      const effectiveUnitPrice = isWholeConverted
+        ? g.unitPrice
+        : g.totalBaseQty > 0
+          ? Math.round(g.subtotal / g.totalBaseQty)
+          : g.unitPrice;
+
+      return {
+        medicineId: g.medicineId,
+        medicineCode: g.medicineCode,
+        medicineName: g.medicineName,
+        medicineUnit: g.medicineUnit,
+        quantity: g.totalBaseQty,
+        unitName: effectiveUnitName,
+        conversionRate: effectiveRate,
+        inputQuantity: effectiveInputQty,
+        unitPrice: effectiveUnitPrice,
+        subtotal: g.subtotal,
+      };
+    });
 
     return {
       id: inv.id,
@@ -225,7 +260,7 @@ export async function getCustomerRecentInvoices(
       totalAmount: Number(inv.totalAmount),
       paymentMethod: inv.paymentMethod,
       note: inv.note,
-      items: Array.from(grouped.values()),
+      items,
     };
   });
 

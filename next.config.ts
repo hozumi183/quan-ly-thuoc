@@ -30,7 +30,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/api/(transactions|opening-stock)/export",
+        source: "/api/:path*",
         headers: [{ key: "Cache-Control", value: "private, no-store" }],
       },
     ];

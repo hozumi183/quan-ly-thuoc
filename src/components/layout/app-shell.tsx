@@ -55,6 +55,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/imports",
     label: "Nhập kho",
     icon: PackagePlus,
+    adminOnly: true,
   },
   {
     href: "/opening-stock",
@@ -281,16 +282,18 @@ export function AppShell({
             >
               {todayFormatted}
             </span>
-            <Link
-              href="/imports"
-              className={cn(
-                buttonVariants({ variant: "outline", size: "sm" }),
-                "hidden sm:inline-flex"
-              )}
-            >
-              <PackagePlus className="h-4 w-4" />
-              Nhập kho
-            </Link>
+            {isAdmin && (
+              <Link
+                href="/imports"
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "hidden sm:inline-flex"
+                )}
+              >
+                <PackagePlus className="h-4 w-4" />
+                Nhập kho
+              </Link>
+            )}
             <Link href="/pos" className={buttonVariants({ size: "sm" })}>
               <ShoppingCart className="h-4 w-4" />
               Bán hàng

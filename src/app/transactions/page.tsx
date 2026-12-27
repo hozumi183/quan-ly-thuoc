@@ -6,7 +6,13 @@ export const dynamic = "force-dynamic";
 
 export default async function TransactionsPage() {
   const user = await requirePageUser();
-  const { transactions, summary, pagination } = await getFilteredTransactions();
+  const { transactions, summary, pagination } = await getFilteredTransactions(
+    undefined,
+    {
+      role: user.role,
+      userId: user.id,
+    }
+  );
 
   return (
     <TransactionsClient

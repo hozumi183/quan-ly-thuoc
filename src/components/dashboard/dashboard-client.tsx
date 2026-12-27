@@ -582,16 +582,18 @@ export function DashboardClient({
                     <AlertTriangle className="h-4 w-4 text-amber-600" />
                     Thuốc sắp hết hàng
                   </CardTitle>
-                  <Link
-                    href="/imports"
-                    className={buttonVariants({
-                      variant: "outline",
-                      size: "sm",
-                    })}
-                  >
-                    <PackagePlus className="h-4 w-4" />
-                    Nhập hàng
-                  </Link>
+                  {isAdmin && (
+                    <Link
+                      href="/imports"
+                      className={buttonVariants({
+                        variant: "outline",
+                        size: "sm",
+                      })}
+                    >
+                      <PackagePlus className="h-4 w-4" />
+                      Nhập hàng
+                    </Link>
+                  )}
                 </div>
               </CardHeader>
               <CardContent className="p-0">

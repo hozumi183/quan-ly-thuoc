@@ -13,8 +13,10 @@ export async function GET() {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
+    const isAdmin = auth.session.role === "ADMIN";
     const data = await getPosPageData({
-      includeUnitCost: auth.session.role === "ADMIN",
+      includeUnitCost: isAdmin,
+      createdById: isAdmin ? undefined : auth.session.userId,
     });
     return NextResponse.json(data);
   } catch (error) {

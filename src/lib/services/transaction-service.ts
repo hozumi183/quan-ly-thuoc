@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parseDateBoundaryVn } from "@/lib/date-vn";
+import type { UserRole } from "@/lib/validations/auth";
 
 export type StockTransactionType =
   | "IMPORT"
@@ -44,6 +45,11 @@ export interface StockTransactionDTO {
   createdAt: string;
 }
 
+export interface TransactionViewerContext {
+  role: UserRole;
+  userId: string;
+}
+
 export interface TransactionSummaryDTO {
   totalCount: number;
   importCount: number;
@@ -51,9 +57,9 @@ export interface TransactionSummaryDTO {
   auditCount: number;
   exportCount: number;
   voidCount: number;
-  totalImportAmount: number; // Chỉ tính IMPORT (Nhập hàng mới)
-  totalOpeningAmount: number; // Chỉ tính OPENING_STOCK (Tồn đầu kỳ)
-  totalAuditAmount: number; // Chỉ tính AUDIT (Kiểm kê điều chỉnh, có dấu ±)
+  totalImportAmount: number | null; // Chỉ tính IMPORT (Nhập hàng mới) — STAFF = null
+  totalOpeningAmount: number | null; // Chỉ tính OPENING_STOCK (Tồn đầu kỳ) — STAFF = null
+  totalAuditAmount: number | null; // Chỉ tính AUDIT (Kiểm kê điều chỉnh, có dấu ±) — STAFF = null
   totalExportAmount: number; // Doanh thu xuất bán ròng (đã trừ VOID khi không lọc riêng VOID)
   totalVoidAmount: number; // Giá trị hóa đơn đã hủy (số âm)
 }
@@ -104,13 +110,30 @@ function normalizeTxType(raw: string): StockTransactionType {
 }
 
 function buildTransactionWhere(
-  filters?: TransactionFilterParams
+  filters?: TransactionFilterParams,
+  viewer?: TransactionViewerContext
 ): Prisma.StockTransactionWhereInput {
+  const isStaff = Boolean(viewer && viewer.role !== "ADMIN");
   const fromDate = parseDateBoundaryVn(filters?.from, false);
   const toDate = parseDateBoundaryVn(filters?.to, true);
 
   let typeWhere: Prisma.StringFilter | string | undefined;
-  if (
+  if (isStaff) {
+    // STAFF chỉ được xem giao dịch bán hàng/hoàn trả (EXPORT, VOID) do chính mình tạo
+    if (filters?.type === "EXPORT" || filters?.type === "VOID") {
+      typeWhere = filters.type;
+    } else if (
+      filters?.type === "IMPORT" ||
+      filters?.type === "OPENING_STOCK" ||
+      filters?.type === "AUDIT" ||
+      filters?.type === "ALL_INBOUND" ||
+      filters?.type === "OPENING_AND_AUDIT"
+    ) {
+      typeWhere = { in: [] };
+    } else {
+      typeWhere = { in: ["EXPORT", "VOID"] };
+    }
+  } else if (
     filters?.type === "IMPORT" ||
     filters?.type === "OPENING_STOCK" ||
     filters?.type === "AUDIT" ||
@@ -133,6 +156,7 @@ function buildTransactionWhere(
   const q = filters?.q?.trim() ?? "";
 
   return {
+    ...(isStaff && viewer ? { createdById: viewer.userId } : {}),
     ...(typeWhere ? { type: typeWhere } : {}),
     ...(Object.keys(createdAtFilter).length > 0
       ? { createdAt: createdAtFilter }
@@ -181,13 +205,15 @@ function mapTransactionRow(r: RawTransactionRow): StockTransactionDTO {
  * trên TOÀN BỘ tập khớp filter bằng Prisma `groupBy` (không bị cắt 500 dòng).
  */
 export async function getFilteredTransactions(
-  filters?: TransactionFilterParams
+  filters?: TransactionFilterParams,
+  viewer?: TransactionViewerContext
 ): Promise<{
   transactions: StockTransactionDTO[];
   summary: TransactionSummaryDTO;
   pagination: TransactionPaginationDTO;
 }> {
-  const where = buildTransactionWhere(filters);
+  const isStaff = Boolean(viewer && viewer.role !== "ADMIN");
+  const where = buildTransactionWhere(filters, viewer);
   const page = Math.max(1, Math.trunc(filters?.page ?? 1));
   const pageSize = Math.min(
     MAX_PAGE_SIZE,
@@ -254,14 +280,14 @@ export async function getFilteredTransactions(
     transactions: rows.map(mapTransactionRow),
     summary: {
       totalCount,
-      importCount,
-      openingCount,
-      auditCount,
+      importCount: isStaff ? 0 : importCount,
+      openingCount: isStaff ? 0 : openingCount,
+      auditCount: isStaff ? 0 : auditCount,
       exportCount,
       voidCount,
-      totalImportAmount,
-      totalOpeningAmount,
-      totalAuditAmount,
+      totalImportAmount: isStaff ? null : totalImportAmount,
+      totalOpeningAmount: isStaff ? null : totalOpeningAmount,
+      totalAuditAmount: isStaff ? null : totalAuditAmount,
       totalExportAmount,
       totalVoidAmount,
     },

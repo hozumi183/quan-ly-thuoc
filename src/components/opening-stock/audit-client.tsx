@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -92,15 +92,17 @@ export function AuditClient({
   );
 
   const isFirstRenderRef = useRef(true);
+  const showZeroStockRef = useRef(showZeroStock);
 
-  async function refreshAuditData(nextIncludeZero = showZeroStock) {
-    const query = nextIncludeZero ? "?includeZeroStock=true" : "";
+  const refreshAuditData = useCallback(async (nextIncludeZero?: boolean) => {
+    const includeZero = nextIncludeZero ?? showZeroStockRef.current;
+    const query = includeZero ? "?includeZeroStock=true" : "";
     const res = await fetch(`/api/audits${query}`, { cache: "no-store" });
     if (!res.ok) return;
     const data = await res.json();
     setBatches(data.batches);
     setAudits(data.audits);
-  }
+  }, []);
 
   useEffect(() => {
     if (isFirstRenderRef.current) {
@@ -108,7 +110,7 @@ export function AuditClient({
       return;
     }
     void refreshAuditData();
-  }, [dataVersion]);
+  }, [dataVersion, refreshAuditData]);
 
   function setBatchEntry(
     batchId: string,
@@ -355,6 +357,7 @@ export function AuditClient({
                 checked={showZeroStock}
                 onChange={(e) => {
                   const checked = e.target.checked;
+                  showZeroStockRef.current = checked;
                   setShowZeroStock(checked);
                   void refreshAuditData(checked);
                 }}
