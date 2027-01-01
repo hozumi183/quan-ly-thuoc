@@ -234,10 +234,6 @@ export function OpeningStockClient({
         toast.error(`Dòng ${i + 1}: Vui lòng chọn mặt hàng thuốc.`);
         return;
       }
-      if (!r.batchNumber.trim()) {
-        toast.error(`Dòng ${i + 1}: Số lô (Batch) là bắt buộc.`);
-        return;
-      }
       if (!r.expiryDate) {
         toast.error(`Dòng ${i + 1}: Hạn sử dụng (HSD) là bắt buộc.`);
         return;
@@ -258,13 +254,19 @@ export function OpeningStockClient({
           supplierName: "Tồn kho đầu kỳ",
           importDate,
           note: note.trim() || "Kiểm kê tồn đầu kỳ",
-          items: rows.map((r) => ({
-            medicineId: r.medicineId,
-            batchNumber: r.batchNumber.trim().toUpperCase(),
-            expiryDate: r.expiryDate,
-            quantity: Number(r.quantity),
-            unitPrice: Number(r.unitPrice || 0),
-          })),
+          items: rows.map((r) => {
+            const rawBatch = r.batchNumber.trim();
+            return {
+              medicineId: r.medicineId,
+              batchNumber:
+                !rawBatch || /^[-—–\s]+$/.test(rawBatch)
+                  ? "KHONG-LO"
+                  : rawBatch.toUpperCase(),
+              expiryDate: r.expiryDate,
+              quantity: Number(r.quantity),
+              unitPrice: Number(r.unitPrice || 0),
+            };
+          }),
         }),
       });
 
@@ -570,7 +572,7 @@ export function OpeningStockClient({
                   <TableHeader>
                     <TableRow>
                       <TableHead className="min-w-[220px]">Thuốc *</TableHead>
-                      <TableHead className="min-w-[130px]">Số lô *</TableHead>
+                      <TableHead className="min-w-[160px]">Số lô</TableHead>
                       <TableHead className="min-w-[145px]">
                         Hạn sử dụng *
                       </TableHead>
@@ -617,8 +619,7 @@ export function OpeningStockClient({
                                   batchNumber: e.target.value,
                                 })
                               }
-                              placeholder="VD: LOT-TDK-01"
-                              required
+                              placeholder="Để trống nếu không có số lô"
                             />
                           </TableCell>
                           <TableCell>

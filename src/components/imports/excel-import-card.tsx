@@ -284,7 +284,7 @@ export function ExcelImportCard({
             <p>
               Mẫu 9 cột: <span className="font-medium">Mã hàng hóa</span> (tùy
               chọn), <span className="font-medium">Tên hàng hóa</span>,{" "}
-              <span className="font-medium">Số lô</span> (giữ số 0 đầu),{" "}
+              <span className="font-medium">Số lô</span> (tùy chọn, giữ số 0 đầu),{" "}
               <span className="font-medium">Hạn sử dụng</span>,{" "}
               <span className="font-medium">Số lượng</span>,{" "}
               <span className="font-medium">Đơn vị nhập</span>,{" "}
@@ -551,7 +551,17 @@ export function ExcelImportCard({
                               </div>
                             </TableCell>
                             <TableCell className="font-mono whitespace-nowrap">
-                              {row.batchNumber}
+                              {row.isMissingBatch ? (
+                                <Badge
+                                  variant="secondary"
+                                  className="text-[10px] px-1.5 py-0 font-sans font-normal"
+                                  title="Tự động gán: KHONG-LO"
+                                >
+                                  Không lô
+                                </Badge>
+                              ) : (
+                                row.batchNumber
+                              )}
                             </TableCell>
                             <TableCell className="font-mono whitespace-nowrap">
                               {row.expiryDateDisplay}

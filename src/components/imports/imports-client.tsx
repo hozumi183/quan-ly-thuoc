@@ -309,10 +309,6 @@ export function ImportsClient({
         toast.error(`Dòng ${i + 1}: Vui lòng chọn mặt hàng thuốc.`);
         return;
       }
-      if (!r.batchNumber.trim()) {
-        toast.error(`Dòng ${i + 1}: Số lô (Batch) là bắt buộc.`);
-        return;
-      }
       if (!r.expiryDate) {
         toast.error(`Dòng ${i + 1}: Hạn sử dụng (Expiry Date) là bắt buộc.`);
         return;
@@ -337,15 +333,21 @@ export function ImportsClient({
           supplierName: supplierName.trim(),
           importDate,
           note: note.trim() || null,
-          items: rows.map((r) => ({
-            medicineId: r.medicineId,
-            batchNumber: r.batchNumber.trim().toUpperCase(),
-            expiryDate: r.expiryDate,
-            quantity: Number(r.quantity),
-            unitPrice: Number(r.unitPrice || 0),
-            unitName: r.unitName || undefined,
-            conversionRate: r.conversionRate || 1,
-          })),
+          items: rows.map((r) => {
+            const rawBatch = r.batchNumber.trim();
+            return {
+              medicineId: r.medicineId,
+              batchNumber:
+                !rawBatch || /^[-—–\s]+$/.test(rawBatch)
+                  ? "KHONG-LO"
+                  : rawBatch.toUpperCase(),
+              expiryDate: r.expiryDate,
+              quantity: Number(r.quantity),
+              unitPrice: Number(r.unitPrice || 0),
+              unitName: r.unitName || undefined,
+              conversionRate: r.conversionRate || 1,
+            };
+          }),
         }),
       });
 
@@ -467,7 +469,7 @@ export function ImportsClient({
                     <TableRow>
                       <TableHead className="min-w-[220px]">Thuốc *</TableHead>
                       <TableHead className="min-w-[120px]">Đơn vị *</TableHead>
-                      <TableHead className="min-w-[125px]">Số lô *</TableHead>
+                      <TableHead className="min-w-[160px]">Số lô</TableHead>
                       <TableHead className="min-w-[140px]">Hạn sử dụng *</TableHead>
                       <TableHead className="w-[95px]">Số lượng *</TableHead>
                       <TableHead className="min-w-[130px]">Giá nhập (VNĐ) *</TableHead>
@@ -546,8 +548,7 @@ export function ImportsClient({
                                   batchNumber: e.target.value,
                                 })
                               }
-                              placeholder="VD: LOT-2612"
-                              required
+                              placeholder="Để trống nếu không có số lô"
                             />
                           </TableCell>
                           <TableCell className="align-top">

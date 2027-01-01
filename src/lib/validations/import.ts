@@ -24,9 +24,16 @@ export const importItemInputSchema = z.object({
   batchNumber: z
     .string()
     .trim()
-    .min(1, "Số lô (Batch) là bắt buộc")
     .max(50, "Số lô quá dài")
-    .transform((v) => v.toUpperCase()),
+    .optional()
+    .default("")
+    .transform((v) => {
+      const cleaned = v.trim();
+      if (!cleaned || /^[-—–\s]+$/.test(cleaned)) {
+        return "KHONG-LO";
+      }
+      return cleaned.toUpperCase();
+    }),
   expiryDate: z
     .string()
     .min(1, "Hạn sử dụng là bắt buộc")

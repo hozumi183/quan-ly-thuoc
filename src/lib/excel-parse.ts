@@ -16,6 +16,8 @@ export const EXCEL_IMPORT_TEMPLATE_HEADERS = [
 export const EXCEL_EXPIRY_FORMAT_NOTE =
   "Hạn sử dụng hỗ trợ: dd/mm/yyyy, dd/mm/yy, mm/yyyy, mm/yy";
 
+export const DEFAULT_NO_BATCH_NUMBER = "KHONG-LO";
+
 export const EXCEL_NAME_HEADER_KEYS = new Set([
   "tenhanghoa",
   "tenthuoc",
@@ -223,6 +225,10 @@ export function parseExcelExpiryDateToUtc(raw: unknown): Date | null {
  * Ép kiểu Mã hàng hóa / Số lô về String, giữ nguyên chữ số 0 ở đầu (VD: `0081225`, `04726`).
  * Nếu ô Excel lưu dạng số có custom format giữ số 0 ở đầu (cell.w = "0081225"), ưu tiên chuỗi định dạng.
  */
+/**
+ * Ép kiểu Mã hàng hóa / Số lô về String, giữ nguyên chữ số 0 ở đầu (VD: `0081225`, `04726`).
+ * Nếu ô Excel lưu dạng số có custom format giữ số 0 ở đầu (cell.w = "0081225"), ưu tiên chuỗi định dạng.
+ */
 export function parseExcelCodeOrBatch(
   raw: unknown,
   formatted?: unknown
@@ -239,6 +245,23 @@ export function parseExcelCodeOrBatch(
     return Number.isInteger(raw) ? raw.toFixed(0) : String(raw).trim();
   }
   return String(raw).trim();
+}
+
+/**
+ * Chuẩn hóa Số lô từ ô Excel hoặc form nhập tay:
+ * - Giữ nguyên số 0 ở đầu (VD: `0081225`, `04726`).
+ * - Nếu trống hoặc chỉ có khoảng trắng / dấu `-` (`-`, `--`, `—`, `–`):
+ *   tự động gán mặc định `"KHONG-LO"` và đánh dấu `isMissingBatch = true`.
+ */
+export function normalizeBatchNumberInput(
+  raw: unknown,
+  formatted?: unknown
+): { batchNumber: string; isMissingBatch: boolean } {
+  const cleaned = parseExcelCodeOrBatch(raw, formatted).trim();
+  if (!cleaned || /^[-—–\s]+$/.test(cleaned)) {
+    return { batchNumber: DEFAULT_NO_BATCH_NUMBER, isMissingBatch: true };
+  }
+  return { batchNumber: cleaned.toUpperCase(), isMissingBatch: false };
 }
 
 /**
@@ -649,8 +672,8 @@ export function buildImportExcelTemplateBuffer(
     [
       "3",
       "Số lô",
-      "Có",
-      "Định dạng Text để giữ nguyên số 0 ở đầu (VD: 0081225, 04726).",
+      "Không",
+      "Tùy chọn (nếu để trống hoặc '-' tự gán KHONG-LO). Định dạng Text để giữ nguyên số 0 ở đầu (VD: 0081225, 04726).",
     ],
     [
       "4",

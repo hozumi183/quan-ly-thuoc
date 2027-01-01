@@ -99,7 +99,11 @@ export async function createImportReceiptTx(
   // 2b. Kiểm tra quy tắc nghiệp vụ & quy đổi đa đơn vị về đơn vị cơ bản nhỏ nhất
   const normalizedItems = input.items.map((item) => {
     const med = medicineById.get(item.medicineId)!;
-    const batchNumber = item.batchNumber.trim().toUpperCase();
+    const rawBatch = item.batchNumber?.trim() ?? "";
+    const batchNumber =
+      !rawBatch || /^[-—–\s]+$/.test(rawBatch)
+        ? "KHONG-LO"
+        : rawBatch.toUpperCase();
     const expiryDate = normalizeExpiryDateUtc(item.expiryDate);
 
     const requestedUnitName = item.unitName?.trim() || "";

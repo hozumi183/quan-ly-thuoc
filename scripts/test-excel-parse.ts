@@ -3,12 +3,14 @@ import * as XLSX from "xlsx";
 import {
   buildImportExcelTemplateBuffer,
   calculateExcelImportCost,
+  DEFAULT_NO_BATCH_NUMBER,
   EXCEL_EXPIRY_FORMAT_NOTE,
   EXCEL_IMPORT_TEMPLATE_HEADERS,
   findImportHeaderRowIndex,
   formatIsoDateToVnDisplay,
   hasValidImportSheetHeaders,
   isIgnoredExcelSheetName,
+  normalizeBatchNumberInput,
   normalizeHeader,
   parseDecimalNumber,
   parseDiscountAmount,
@@ -326,6 +328,51 @@ test("parsePrice extracts integer VND from numbers, thousand separators, units, 
   // Giá trị không hợp lệ
   assert.ok(Number.isNaN(parsePrice("abc")));
   assert.ok(Number.isNaN(parsePrice("50a00")));
+});
+
+test("normalizeBatchNumberInput defaults empty/whitespace/dash to KHONG-LO and keeps valid batches", () => {
+  assert.deepEqual(normalizeBatchNumberInput(""), {
+    batchNumber: DEFAULT_NO_BATCH_NUMBER,
+    isMissingBatch: true,
+  });
+  assert.deepEqual(normalizeBatchNumberInput("   "), {
+    batchNumber: DEFAULT_NO_BATCH_NUMBER,
+    isMissingBatch: true,
+  });
+  assert.deepEqual(normalizeBatchNumberInput(null), {
+    batchNumber: DEFAULT_NO_BATCH_NUMBER,
+    isMissingBatch: true,
+  });
+  assert.deepEqual(normalizeBatchNumberInput(undefined), {
+    batchNumber: DEFAULT_NO_BATCH_NUMBER,
+    isMissingBatch: true,
+  });
+  assert.deepEqual(normalizeBatchNumberInput("-"), {
+    batchNumber: DEFAULT_NO_BATCH_NUMBER,
+    isMissingBatch: true,
+  });
+  assert.deepEqual(normalizeBatchNumberInput(" — "), {
+    batchNumber: DEFAULT_NO_BATCH_NUMBER,
+    isMissingBatch: true,
+  });
+  assert.deepEqual(normalizeBatchNumberInput("--"), {
+    batchNumber: DEFAULT_NO_BATCH_NUMBER,
+    isMissingBatch: true,
+  });
+
+  // Valid batch numbers preserve leading zeros & uppercase
+  assert.deepEqual(normalizeBatchNumberInput("0081225"), {
+    batchNumber: "0081225",
+    isMissingBatch: false,
+  });
+  assert.deepEqual(normalizeBatchNumberInput(4726, "04726"), {
+    batchNumber: "04726",
+    isMissingBatch: false,
+  });
+  assert.deepEqual(normalizeBatchNumberInput("lot-01a"), {
+    batchNumber: "LOT-01A",
+    isMissingBatch: false,
+  });
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);

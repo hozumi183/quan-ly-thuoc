@@ -13,6 +13,7 @@ import {
   findImportHeaderRowIndex,
   formatIsoDateToVnDisplay,
   isIgnoredExcelSheetName,
+  normalizeBatchNumberInput,
   normalizeHeader,
   parseDiscountAmount,
   parseExcelCodeOrBatch,
@@ -101,6 +102,7 @@ const excelImportRowSchema = z
 type ValidatedExcelRow = z.infer<typeof excelImportRowSchema> & {
   sheetName: string;
   rowNum: number;
+  isMissingBatch: boolean;
   sellPrice: number;
   importUnitPrice: number;
 };
@@ -120,6 +122,7 @@ export interface ExcelPreviewRowDTO {
   isNewMedicine: boolean;
   name: string;
   batchNumber: string;
+  isMissingBatch: boolean;
   expiryDate: string;
   expiryDateDisplay: string;
   quantity: number;
@@ -420,17 +423,14 @@ export async function processExcelImportRequest(
           codeCell.fmt
         ).toUpperCase();
         const name = String(nameCell.raw ?? "").trim();
-        const batchNumber = parseExcelCodeOrBatch(
-          batchCell.raw,
-          batchCell.fmt
-        ).toUpperCase();
+        const rawBatchStr = parseExcelCodeOrBatch(batchCell.raw, batchCell.fmt);
         const unit = String(unitCell.raw ?? "").trim();
 
         // Bỏ qua dòng hoàn toàn trống (bao gồm các dòng trống đã format sẵn trong file mẫu)
         const isCompletelyEmpty =
           !code &&
           !name &&
-          !batchNumber &&
+          !rawBatchStr &&
           !String(expiryCell.raw ?? "").trim() &&
           !String(qtyCell.raw ?? "").trim() &&
           !unit &&
@@ -448,6 +448,11 @@ export async function processExcelImportRequest(
           return;
         }
 
+        // Cho phép bỏ trống Số lô (hoặc "-") -> tự gán "KHONG-LO"
+        const { batchNumber, isMissingBatch } = normalizeBatchNumberInput(
+          batchCell.raw,
+          batchCell.fmt
+        );
         const expiryDate = parseExcelExpiryDate(expiryCell.raw) ?? "";
         const quantity = parseInteger(qtyCell.raw);
         const unitPrice = parsePrice(priceCell.raw, 0);
@@ -492,6 +497,7 @@ export async function processExcelImportRequest(
         parsedRows.push({
           sheetName,
           rowNum,
+          isMissingBatch,
           ...validated.data,
           sellPrice,
           importUnitPrice: 0,
@@ -629,6 +635,7 @@ export async function processExcelImportRequest(
             isNewMedicine,
             name: row.name,
             batchNumber: row.batchNumber,
+            isMissingBatch: row.isMissingBatch,
             expiryDate: row.expiryDate,
             expiryDateDisplay: formatIsoDateToVnDisplay(row.expiryDate),
             quantity: row.quantity,
