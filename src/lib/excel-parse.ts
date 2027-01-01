@@ -520,12 +520,20 @@ export function buildImportExcelTemplateBuffer(
   const aoa: (string | number)[][] = [headers, ...sampleRows];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
 
-  // Gắn ghi chú trực tiếp trên ô tiêu đề Hạn sử dụng (D1)
+  // Gắn ghi chú trực tiếp trên ô tiêu đề Hạn sử dụng (D1) và Đơn giá (G1)
   if (ws["D1"]) {
     ws["D1"].c = [
       {
         a: "PharmaStock",
         t: `${EXCEL_EXPIRY_FORMAT_NOTE}\nVD: 21/08/2029, 21/08/29, 08/2029 (31/08/2029), 08/29 (31/08/2029).`,
+      },
+    ];
+  }
+  if (ws["G1"]) {
+    ws["G1"].c = [
+      {
+        a: "PharmaStock",
+        t: "Đơn giá là Giá bán (VNĐ) của thuốc. Giá nhập mặc định = 0đ (có thể cập nhật sau trong Danh mục thuốc / Lô hàng).",
       },
     ];
   }
@@ -615,29 +623,30 @@ export function buildImportExcelTemplateBuffer(
       "7",
       "Đơn giá",
       "Không",
-      "Giá nhập chưa VAT / chiết khấu (mặc định 0 nếu bỏ trống).",
+      "Giá bán của thuốc (VNĐ, mặc định 0 nếu bỏ trống). Lưu làm Giá bán (sellPrice).",
     ],
     [
       "8",
       "Tổng chiết khấu",
       "Không",
-      "Tổng tiền chiết khấu của cả dòng (VNĐ, mặc định 0).",
+      "Tùy chọn (mặc định 0; ký tự đánh dấu như X, Đ, - được coi là 0). Không tính đè vào Giá bán / Giá nhập.",
     ],
     [
       "9",
       "VAT %",
       "Không",
-      "Thuế suất VAT (mặc định 0). Hỗ trợ 5, 8, 10, '5%' hoặc số thập phân Excel 0.05.",
+      "Tùy chọn (mặc định 0; hỗ trợ 5, 8, 10, '5%' hoặc 0.05). Không tính đè vào Giá bán / Giá nhập.",
     ],
     [""],
-    ["LƯU Ý CÔNG THỨC & GIÁ BÁN"],
+    ["LƯU Ý GIÁ BÁN & GIÁ NHẬP"],
     [
-      "• Thành tiền trước thuế = Math.max(0, (Số lượng × Đơn giá) - Tổng chiết khấu)",
+      "• Giá trong file Excel (cột Đơn giá) được lưu làm Giá bán; Giá nhập mặc định = 0đ (có thể cập nhật sau trong Danh mục thuốc / Lô hàng).",
     ],
-    ["• Thành tiền sau VAT = Thành tiền trước thuế × (1 + VAT% / 100)"],
-    ["• Đơn giá vốn lưu DB = Math.round(Thành tiền sau VAT / Số lượng)"],
     [
-      "• Không cần cột Hoạt chất và Giá bán. Thuốc mới tạo từ Excel sẽ có Giá bán mặc định = 0 đ (cập nhật lại trong Danh mục thuốc sau khi nhập).",
+      "• Nếu thuốc đã có trong danh mục và Đơn giá > 0: hệ thống tự cập nhật Giá bán mới và giữ nguyên Giá nhập cũ trong DB.",
+    ],
+    [
+      "• Hỗ trợ đọc nối tiếp tất cả các sheet dữ liệu hợp lệ trong cùng 1 file Excel (tự bỏ qua sheet Hướng dẫn / rỗng).",
     ],
   ];
 

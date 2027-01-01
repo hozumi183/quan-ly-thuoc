@@ -9,7 +9,6 @@ import { getTodayDateOnlyUtc, normalizeExpiryDateUtc } from "@/lib/date-vn";
 import { createImportReceiptTx } from "@/lib/services/import-service";
 import type { CreatableReceiptType } from "@/lib/validations/import";
 import {
-  calculateExcelImportCost,
   EXCEL_EXPIRY_FORMAT_NOTE,
   findImportHeaderRowIndex,
   formatIsoDateToVnDisplay,
@@ -102,9 +101,8 @@ const excelImportRowSchema = z
 type ValidatedExcelRow = z.infer<typeof excelImportRowSchema> & {
   sheetName: string;
   rowNum: number;
-  subtotalBeforeVat: number;
-  subtotalAfterVat: number;
-  effectiveUnitCost: number;
+  sellPrice: number;
+  importUnitPrice: number;
 };
 
 export interface ExcelSheetSummaryDTO {
@@ -126,12 +124,10 @@ export interface ExcelPreviewRowDTO {
   expiryDateDisplay: string;
   quantity: number;
   unit: string;
-  unitPrice: number;
+  sellPrice: number;
+  importUnitPrice: number;
   totalDiscount: number;
   vatPercent: number;
-  subtotalBeforeVat: number;
-  effectiveUnitCost: number;
-  subtotalAfterVat: number;
 }
 
 export interface ExcelImportPreviewDTO {
@@ -145,7 +141,8 @@ export interface ExcelImportPreviewDTO {
   newMedicines: { code: string; name: string; unit: string }[];
   restoredMedicines: { code: string; name: string }[];
   totalQty: number;
-  totalValue: number;
+  totalSellValue: number;
+  totalImportValue: number;
   previewRows: ExcelPreviewRowDTO[];
   hasMorePreviewRows: boolean;
 }
@@ -397,6 +394,9 @@ export async function processExcelImportRequest(
         );
         const priceCell = pickPair(
           "dongia",
+          "giaban",
+          "giabanvnd",
+          "sellprice",
           "dongianhap",
           "giavonvnd",
           "giavon",
@@ -486,28 +486,15 @@ export async function processExcelImportRequest(
           return;
         }
 
-        const cost = calculateExcelImportCost({
-          quantity: validated.data.quantity,
-          unitPrice: validated.data.unitPrice,
-          totalDiscount: validated.data.totalDiscount,
-          vatPercent: validated.data.vatPercent,
-        });
-
-        if (cost.effectiveUnitCost > 1_000_000_000) {
-          errors.push(
-            `${rowRef}: Đơn giá vốn sau VAT (${cost.effectiveUnitCost.toLocaleString("vi-VN")} đ) vượt quá giới hạn cho phép.`
-          );
-          sheetErrorCount += 1;
-          return;
-        }
+        // Quy đổi cột Đơn giá trong Excel làm Giá bán (sellPrice); Giá nhập mặc định = 0 (cập nhật sau)
+        const sellPrice = Math.round(validated.data.unitPrice);
 
         parsedRows.push({
           sheetName,
           rowNum,
           ...validated.data,
-          subtotalBeforeVat: cost.subtotalBeforeVat,
-          subtotalAfterVat: cost.subtotalAfterVat,
-          effectiveUnitCost: cost.effectiveUnitCost,
+          sellPrice,
+          importUnitPrice: 0,
         });
         sheetValidCount += 1;
       });
@@ -581,7 +568,7 @@ export async function processExcelImportRequest(
       >();
 
       let totalQty = 0;
-      let totalValue = 0;
+      let totalSellValue = 0;
       const previewRows: ExcelPreviewRowDTO[] = [];
 
       for (const row of parsedRows) {
@@ -631,7 +618,7 @@ export async function processExcelImportRequest(
         }
 
         totalQty += row.quantity;
-        totalValue += row.subtotalAfterVat;
+        totalSellValue += row.quantity * row.sellPrice;
 
         if (previewRows.length < MAX_PREVIEW_ROWS) {
           previewRows.push({
@@ -646,12 +633,10 @@ export async function processExcelImportRequest(
             expiryDateDisplay: formatIsoDateToVnDisplay(row.expiryDate),
             quantity: row.quantity,
             unit: row.unit,
-            unitPrice: row.unitPrice,
+            sellPrice: row.sellPrice,
+            importUnitPrice: row.importUnitPrice,
             totalDiscount: row.totalDiscount,
             vatPercent: row.vatPercent,
-            subtotalBeforeVat: row.subtotalBeforeVat,
-            effectiveUnitCost: row.effectiveUnitCost,
-            subtotalAfterVat: row.subtotalAfterVat,
           });
         }
       }
@@ -667,7 +652,8 @@ export async function processExcelImportRequest(
         newMedicines: Array.from(newMedicinesMap.values()),
         restoredMedicines: Array.from(restoredMedicinesMap.values()),
         totalQty,
-        totalValue,
+        totalSellValue,
+        totalImportValue: 0,
         previewRows,
         hasMorePreviewRows: parsedRows.length > MAX_PREVIEW_ROWS,
       };
@@ -713,6 +699,7 @@ export async function processExcelImportRequest(
             unit: true,
             isActive: true,
             importPrice: true,
+            sellPrice: true,
             units: {
               select: { name: true, conversionRate: true },
             },
@@ -773,6 +760,7 @@ export async function processExcelImportRequest(
         }
 
         let createdMedicinesCount = 0;
+        const updatedSellPriceIds = new Set<string>();
         const restoredCodesSet = new Set<string>();
         const itemsToImport: {
           medicineId: string;
@@ -789,16 +777,32 @@ export async function processExcelImportRequest(
             (row.code ? medByCode.get(row.code) : undefined) ??
             medByName.get(row.name.toLowerCase());
 
-          if (med && !med.isActive) {
-            await tx.medicine.update({
-              where: { id: med.id },
-              data: { isActive: true },
-            });
-            med = { ...med, isActive: true };
-            medByCode.set(med.code.toUpperCase(), med);
-            medByName.set(med.name.trim().toLowerCase(), med);
-            restoredCodesSet.add(med.code);
-          } else if (!med) {
+          if (med) {
+            // Thuốc đã tồn tại: khôi phục nếu từng ngừng kinh doanh & cập nhật Giá bán nếu Đơn giá > 0
+            // Giữ nguyên importPrice hiện có trong DB (không ghi đè thành 0)
+            const needRestore = !med.isActive;
+            const needUpdateSellPrice =
+              row.sellPrice > 0 && row.sellPrice !== med.sellPrice;
+
+            if (needRestore || needUpdateSellPrice) {
+              await tx.medicine.update({
+                where: { id: med.id },
+                data: {
+                  ...(needRestore ? { isActive: true } : {}),
+                  ...(needUpdateSellPrice ? { sellPrice: row.sellPrice } : {}),
+                },
+              });
+              med = {
+                ...med,
+                isActive: true,
+                sellPrice: needUpdateSellPrice ? row.sellPrice : med.sellPrice,
+              };
+              medByCode.set(med.code.toUpperCase(), med);
+              medByName.set(med.name.trim().toLowerCase(), med);
+              if (needRestore) restoredCodesSet.add(med.code);
+              if (needUpdateSellPrice) updatedSellPriceIds.add(med.id);
+            }
+          } else {
             const newCode =
               row.code || (await nextMedicineCode(tx, maxCodeNum));
             const matchCreated = /^TH(\d+)$/i.exec(newCode);
@@ -807,14 +811,15 @@ export async function processExcelImportRequest(
               if (n > maxCodeNum) maxCodeNum = n;
             }
 
+            // Tạo mới Medicine: sellPrice = Đơn giá từ Excel, importPrice = 0 (cập nhật sau)
             const created = await tx.medicine.create({
               data: {
                 code: newCode,
                 name: row.name,
                 activeIngredient: "Đang cập nhật",
                 unit: row.unit,
-                importPrice: row.effectiveUnitCost,
-                sellPrice: 0, // Mặc định 0 đ, cập nhật giá bán sau
+                importPrice: 0,
+                sellPrice: row.sellPrice,
                 minStock: 10,
               },
               select: {
@@ -824,6 +829,7 @@ export async function processExcelImportRequest(
                 unit: true,
                 isActive: true,
                 importPrice: true,
+                sellPrice: true,
                 units: {
                   select: { name: true, conversionRate: true },
                 },
@@ -851,12 +857,13 @@ export async function processExcelImportRequest(
             }
           }
 
+          // ImportItem & Batch lưu unitPrice / importPrice = 0 (tổng tiền phiếu nhập = 0)
           itemsToImport.push({
             medicineId: med.id,
             batchNumber: row.batchNumber,
             expiryDate: row.expiryDate,
             quantity: row.quantity,
-            unitPrice: row.effectiveUnitCost,
+            unitPrice: 0,
             ...(resolvedUnitName
               ? {
                   unitName: resolvedUnitName,
@@ -885,6 +892,7 @@ export async function processExcelImportRequest(
           importedRows: itemsToImport.length,
           sheetsSummary,
           createdMedicinesCount,
+          updatedSellPriceCount: updatedSellPriceIds.size,
           restoredMedicinesCount: restoredCodes.length,
           restoredCodes,
         };

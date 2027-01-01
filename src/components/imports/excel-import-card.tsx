@@ -4,7 +4,6 @@ import React, { useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertCircle,
-  AlertTriangle,
   CheckCircle2,
   Download,
   FileSpreadsheet,
@@ -201,7 +200,10 @@ export function ExcelImportCard({
 
       const extra: string[] = [];
       if (data.createdMedicinesCount > 0) {
-        extra.push(`tạo mới ${data.createdMedicinesCount} thuốc (giá bán = 0 đ)`);
+        extra.push(`tạo mới ${data.createdMedicinesCount} thuốc`);
+      }
+      if (data.updatedSellPriceCount > 0) {
+        extra.push(`cập nhật giá bán ${data.updatedSellPriceCount} thuốc`);
       }
       if (data.restoredMedicinesCount > 0) {
         extra.push(`khôi phục ${data.restoredMedicinesCount} thuốc`);
@@ -286,10 +288,10 @@ export function ExcelImportCard({
               <span className="font-medium">Hạn sử dụng</span>,{" "}
               <span className="font-medium">Số lượng</span>,{" "}
               <span className="font-medium">Đơn vị nhập</span>,{" "}
-              <span className="font-medium">Đơn giá</span>,{" "}
+              <span className="font-medium">Đơn giá (Giá bán)</span>,{" "}
               <span className="font-medium">Tổng chiết khấu</span>,{" "}
-              <span className="font-medium">VAT %</span>. Không yêu cầu cột Hoạt
-              chất &amp; Giá bán. Hỗ trợ tự động đọc tất cả các sheet dữ liệu
+              <span className="font-medium">VAT %</span>. Giá nhập mặc định =
+              0đ (cập nhật sau). Hỗ trợ tự động đọc tất cả các sheet dữ liệu
               trong cùng 1 file Excel.
             </p>
           </div>
@@ -312,8 +314,8 @@ export function ExcelImportCard({
               : "Xem trước dữ liệu Import Excel nhập kho"}
           </DialogTitle>
           <DialogDescription>
-            File: {pendingExcelFile?.name} — Kiểm tra Hạn sử dụng, VAT %, Giá
-            vốn sau VAT và đối chiếu danh mục trước khi xác nhận ghi vào kho.
+            File: {pendingExcelFile?.name} — Kiểm tra Hạn sử dụng, Giá bán (từ
+            Excel) và đối chiếu danh mục trước khi xác nhận ghi vào kho.
           </DialogDescription>
         </DialogHeader>
 
@@ -386,13 +388,24 @@ export function ExcelImportCard({
                   </p>
                 </div>
                 <div className="rounded-md bg-muted/40 border border-border p-3">
-                  <p className="text-muted-foreground">
-                    Tổng thành tiền (sau VAT)
-                  </p>
+                  <p className="text-muted-foreground">Giá trị theo giá bán</p>
                   <p className="text-lg font-bold text-primary mt-0.5">
-                    {formatVND(excelPreview.totalValue)}
+                    {formatVND(excelPreview.totalSellValue)}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Tổng phiếu nhập: {formatVND(excelPreview.totalImportValue)}
                   </p>
                 </div>
+              </div>
+
+              <div className="rounded-md border border-blue-200 bg-blue-50/70 px-3 py-2 text-blue-900 flex items-start gap-2">
+                <Info className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+                <p>
+                  Giá trong file Excel được lưu làm{" "}
+                  <span className="font-semibold">Giá bán</span>;{" "}
+                  <span className="font-semibold">Giá nhập mặc định = 0đ</span>{" "}
+                  (có thể cập nhật sau trong Danh mục thuốc / Lô hàng).
+                </p>
               </div>
 
               {excelPreview.sheetsSummary.length > 0 && (
@@ -439,17 +452,12 @@ export function ExcelImportCard({
               )}
 
               {excelPreview.newMedicines.length > 0 && (
-                <div className="rounded-md border border-amber-200 bg-amber-50/70 p-3 text-amber-900 space-y-1.5">
-                  <p className="font-semibold flex items-center gap-1.5">
-                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                <div className="rounded-md border border-blue-200 bg-blue-50/60 p-3 text-blue-900 space-y-1">
+                  <p className="font-semibold">
                     Sẽ tự động tạo mới {excelPreview.newMedicines.length} mặt
-                    hàng chưa có trong danh mục (Giá bán mặc định = 0 đ):
+                    hàng chưa có trong danh mục:
                   </p>
-                  <p className="text-amber-800">
-                    Vui lòng vào <span className="font-semibold">Danh mục thuốc</span>{" "}
-                    để cập nhật lại Giá bán sau khi nhập kho.
-                  </p>
-                  <p className="text-[11px] text-amber-800/90">
+                  <p className="text-[11px] text-blue-800/90">
                     {excelPreview.newMedicines
                       .slice(0, 12)
                       .map((m) => `${m.code} — ${m.name} (${m.unit})`)
@@ -494,7 +502,7 @@ export function ExcelImportCard({
                             SL &amp; ĐVT
                           </TableHead>
                           <TableHead className="text-right whitespace-nowrap">
-                            Đơn giá
+                            Giá bán (từ Excel)
                           </TableHead>
                           <TableHead className="text-right whitespace-nowrap">
                             Chiết khấu
@@ -503,10 +511,7 @@ export function ExcelImportCard({
                             VAT %
                           </TableHead>
                           <TableHead className="text-right whitespace-nowrap">
-                            Giá vốn sau VAT
-                          </TableHead>
-                          <TableHead className="text-right whitespace-nowrap">
-                            Thành tiền
+                            Giá nhập
                           </TableHead>
                         </TableRow>
                       </TableHeader>
@@ -534,10 +539,10 @@ export function ExcelImportCard({
                                 </span>
                                 {row.isNewMedicine && (
                                   <Badge
-                                    variant="warning"
+                                    variant="secondary"
                                     className="text-[10px] px-1.5 py-0"
                                   >
-                                    Mới (Giá bán 0đ)
+                                    Mới
                                   </Badge>
                                 )}
                               </div>
@@ -554,22 +559,19 @@ export function ExcelImportCard({
                             <TableCell className="text-right whitespace-nowrap">
                               {row.quantity.toLocaleString("vi-VN")} {row.unit}
                             </TableCell>
-                            <TableCell className="text-right whitespace-nowrap text-muted-foreground">
-                              {formatVND(Math.round(row.unitPrice))}
+                            <TableCell className="text-right whitespace-nowrap font-semibold text-emerald-700">
+                              {formatVND(row.sellPrice)}
                             </TableCell>
                             <TableCell className="text-right whitespace-nowrap text-muted-foreground">
                               {row.totalDiscount > 0
                                 ? formatVND(Math.round(row.totalDiscount))
                                 : "—"}
                             </TableCell>
-                            <TableCell className="text-right whitespace-nowrap font-medium">
+                            <TableCell className="text-right whitespace-nowrap text-muted-foreground">
                               {row.vatPercent}%
                             </TableCell>
-                            <TableCell className="text-right whitespace-nowrap font-semibold text-emerald-700">
-                              {formatVND(row.effectiveUnitCost)}
-                            </TableCell>
-                            <TableCell className="text-right whitespace-nowrap font-semibold">
-                              {formatVND(row.subtotalAfterVat)}
+                            <TableCell className="text-right whitespace-nowrap text-muted-foreground">
+                              {formatVND(row.importUnitPrice)}
                             </TableCell>
                           </TableRow>
                         ))}

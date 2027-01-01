@@ -208,7 +208,7 @@ test("buildImportExcelTemplateBuffer produces exact 9-column template with guide
   assert.equal(parseExcelExpiryDate(rowsAoa[2][3]), "2029-08-31");
   assert.equal(parseExcelExpiryDate(rowsAoa[3][3]), "2029-08-31");
 
-  // Guide sheet contains exact expiry note
+  // Guide sheet contains exact expiry note and new sellPrice / importPrice=0 rule
   const guideWs = wb.Sheets["HuongDan"];
   const guideAoa = XLSX.utils.sheet_to_json<string[]>(guideWs, {
     header: 1,
@@ -216,6 +216,8 @@ test("buildImportExcelTemplateBuffer produces exact 9-column template with guide
   });
   const guideText = guideAoa.flat().join(" ");
   assert.ok(guideText.includes(EXCEL_EXPIRY_FORMAT_NOTE));
+  assert.ok(guideText.includes("Giá bán"));
+  assert.ok(guideText.includes("Giá nhập mặc định = 0đ"));
 });
 
 // 6. Multi-sheet & discount marker tests
