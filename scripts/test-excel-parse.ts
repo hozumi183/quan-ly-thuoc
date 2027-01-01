@@ -16,6 +16,7 @@ import {
   parseExcelExpiryDate,
   parseExcelExpiryDateToUtc,
   parseInteger,
+  parsePrice,
   parseVatPercent,
 } from "../src/lib/excel-parse";
 
@@ -272,9 +273,59 @@ test("parseDiscountAmount treats non-numeric markers (X, Đ, -) as 0 and parses 
   assert.equal(parseDiscountAmount("N/A"), 0);
   assert.equal(parseDiscountAmount(50000), 50000);
   assert.equal(parseDiscountAmount("50.000"), 50000);
-  assert.equal(parseDiscountAmount("1.250.000,50"), 1250000.5);
+  assert.equal(parseDiscountAmount("1.250.000,50"), 1250001);
+  assert.equal(parseDiscountAmount("12.000đồng/đơn"), 12000);
+  assert.equal(parseDiscountAmount("15k"), 15000);
   assert.equal(parseDiscountAmount("-5000"), -5000);
   assert.ok(Number.isNaN(parseDiscountAmount("50a00")));
+});
+
+test("parsePrice extracts integer VND from numbers, thousand separators, units, and k-suffix", () => {
+  // Ô trống -> 0
+  assert.equal(parsePrice(""), 0);
+  assert.equal(parsePrice("   "), 0);
+  assert.equal(parsePrice(null), 0);
+  assert.equal(parsePrice(undefined), 0);
+
+  // Số thuần & làm tròn number
+  assert.equal(parsePrice(3500), 3500);
+  assert.equal(parsePrice(1300), 1300);
+  assert.equal(parsePrice(3500.6), 3501);
+  assert.equal(parsePrice("3500"), 3500);
+  assert.equal(parsePrice("1300"), 1300);
+
+  // Dấu phân cách hàng nghìn VN / US
+  assert.equal(parsePrice("3.500"), 3500);
+  assert.equal(parsePrice("12.000"), 12000);
+  assert.equal(parsePrice("3,500"), 3500);
+  assert.equal(parsePrice("20,000"), 20000);
+  assert.equal(parsePrice("1.250.000"), 1250000);
+
+  // Chuỗi lẫn chữ đơn vị / tiền tệ
+  assert.equal(parsePrice("3500/viên"), 3500);
+  assert.equal(parsePrice("3500/ viên"), 3500);
+  assert.equal(parsePrice("300đồng/viên"), 300);
+  assert.equal(parsePrice("1.300đồng/viên"), 1300);
+  assert.equal(parsePrice("1.500đồng/viên."), 1500);
+  assert.equal(parsePrice("12.000đồng/gói"), 12000);
+  assert.equal(parsePrice("20.000đồng/chai"), 20000);
+  assert.equal(parsePrice("5.000đồng/tuýp"), 5000);
+  assert.equal(parsePrice("3.500đ"), 3500);
+  assert.equal(parsePrice("3500 vnd"), 3500);
+  assert.equal(parsePrice("20.000 đồng / 1 chai"), 20000);
+
+  // Hậu tố k (x1000) & không nhận nhầm chữ k của từ khác
+  assert.equal(parsePrice("3.5k"), 3500);
+  assert.equal(parsePrice("3,5k"), 3500);
+  assert.equal(parsePrice("12k"), 12000);
+  assert.equal(parsePrice("12K/hộp"), 12000);
+  assert.equal(parsePrice("3.5k/viên"), 3500);
+  assert.equal(parsePrice("12000/khay"), 12000);
+  assert.equal(parsePrice("12000 không VAT"), 12000);
+
+  // Giá trị không hợp lệ
+  assert.ok(Number.isNaN(parsePrice("abc")));
+  assert.ok(Number.isNaN(parsePrice("50a00")));
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);

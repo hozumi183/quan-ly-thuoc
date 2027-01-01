@@ -14,11 +14,11 @@ import {
   formatIsoDateToVnDisplay,
   isIgnoredExcelSheetName,
   normalizeHeader,
-  parseDecimalNumber,
   parseDiscountAmount,
   parseExcelCodeOrBatch,
   parseExcelExpiryDate,
   parseInteger,
+  parsePrice,
   parseVatPercent,
 } from "@/lib/excel-parse";
 
@@ -450,7 +450,7 @@ export async function processExcelImportRequest(
 
         const expiryDate = parseExcelExpiryDate(expiryCell.raw) ?? "";
         const quantity = parseInteger(qtyCell.raw);
-        const unitPrice = parseDecimalNumber(priceCell.raw, 0);
+        const unitPrice = parsePrice(priceCell.raw, 0);
         // Xử lý linh hoạt ký tự đánh dấu không phải số ("X", "Đ", "-", ...) ở cột Tổng chiết khấu -> 0
         const totalDiscount = parseDiscountAmount(discountCell.raw);
         const vatPercent = parseVatPercent(vatCell.raw);

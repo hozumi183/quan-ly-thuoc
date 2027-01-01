@@ -365,8 +365,54 @@ export function parseDecimalNumber(raw: unknown, fallback = NaN): number {
 }
 
 /**
+ * Parse số tiền VNĐ từ ô Excel (dùng cho Đơn giá, Tổng chiết khấu) về số nguyên VNĐ:
+ * - Hỗ trợ số thuần (`3500`, `1300`), phân cách hàng nghìn VN/US (`3.500`, `12.000`, `3,500`, `20,000`).
+ * - Tự động bóc tách cụm số đầu tiên khi nhập lẫn chữ/đơn vị phía sau:
+ *   `3500/viên`, `3500/ viên`, `300đồng/viên`, `1.300đồng/viên`, `1.500đồng/viên.`,
+ *   `12.000đồng/gói`, `20.000đồng/chai`, `5.000đồng/tuýp`, `3.500đ`, `3500 vnd`.
+ * - Hỗ trợ hậu tố `k` đứng sau số (`3.5k` -> `3500`, `12k` -> `12000`, `3.5k/viên` -> `3500`).
+ * - Ô trống / null / undefined -> trả về `fallback` (mặc định `0`).
+ */
+export function parsePrice(raw: unknown, fallback = 0): number {
+  if (raw === null || raw === undefined) return fallback;
+
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? Math.round(raw) : NaN;
+  }
+
+  if (typeof raw === "string") {
+    const trimmed = raw
+      .trim()
+      .toLowerCase()
+      .replace(/^₫\s*/, "");
+    if (!trimmed) return fallback;
+
+    // Bóc tách cụm số đầu tiên (có thể kèm dấu . hoặc , phân cách) và hậu tố `k` (không dính chữ cái tiếp theo)
+    const match =
+      /^([+-]?\d+(?:[.,]\d+)*)(?:\s*(k)(?![a-z\u00c0-\u1ef9]))?/.exec(trimmed);
+    if (!match) return NaN;
+
+    const numToken = match[1];
+    const hasKSuffix = Boolean(match[2]);
+    const remainder = trimmed.slice(match[0].length);
+
+    // Chặn lỗi gõ nhầm kiểu "50a00" (chữ cái đơn lẻ dính liền chữ số phía sau mà không có dấu phân cách)
+    if (/^[a-z]\d/.test(remainder)) {
+      return NaN;
+    }
+
+    const parsed = parseDecimalNumber(numToken);
+    if (Number.isNaN(parsed)) return NaN;
+
+    return Math.round(hasKSuffix ? parsed * 1000 : parsed);
+  }
+
+  return NaN;
+}
+
+/**
  * Parse cột Tổng chiết khấu từ ô Excel:
- * - Số hợp lệ (nguyên/thập phân/có dấu phân cách hàng nghìn) -> giá trị số tương ứng.
+ * - Số hợp lệ hoặc chuỗi kèm tiền tệ/đơn vị (qua `parsePrice`) -> số nguyên VNĐ.
  * - Ô trống hoặc chỉ chứa ký tự đánh dấu không phải số (VD: "X", "x", "Đ", "đ", "-", "—", "N/A", "Không"...) -> 0.
  */
 export function parseDiscountAmount(raw: unknown): number {
@@ -374,14 +420,14 @@ export function parseDiscountAmount(raw: unknown): number {
   if (typeof raw === "boolean") return 0;
 
   if (typeof raw === "number") {
-    return Number.isFinite(raw) ? raw : NaN;
+    return Number.isFinite(raw) ? Math.round(raw) : NaN;
   }
 
   if (typeof raw === "string") {
     const trimmed = raw.trim();
     if (!trimmed) return 0;
 
-    const parsed = parseDecimalNumber(trimmed, 0);
+    const parsed = parsePrice(trimmed, 0);
     if (!Number.isNaN(parsed)) return parsed;
 
     // Nếu ô chỉ chứa ký tự chữ / ký hiệu đánh dấu (không có chữ số nào) -> coi là 0
