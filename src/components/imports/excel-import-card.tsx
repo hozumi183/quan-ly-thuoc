@@ -559,8 +559,19 @@ export function ExcelImportCard({
                             <TableCell className="text-right whitespace-nowrap">
                               {row.quantity.toLocaleString("vi-VN")} {row.unit}
                             </TableCell>
-                            <TableCell className="text-right whitespace-nowrap font-semibold text-emerald-700">
-                              {formatVND(row.sellPrice)}
+                            <TableCell className="text-right whitespace-nowrap font-semibold">
+                              {row.sellPrice > 0 ? (
+                                <span className="text-emerald-700">
+                                  {formatVND(row.sellPrice)}
+                                </span>
+                              ) : (
+                                <Badge
+                                  variant="warning"
+                                  className="bg-orange-100 text-orange-800 border-orange-200 text-[10px] px-1.5 py-0 font-medium"
+                                >
+                                  Chưa có giá bán
+                                </Badge>
+                              )}
                             </TableCell>
                             <TableCell className="text-right whitespace-nowrap text-muted-foreground">
                               {row.totalDiscount > 0

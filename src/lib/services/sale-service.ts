@@ -29,19 +29,39 @@ export async function createSaleInvoice(
   // Gom các dòng trùng (medicineId, unitName) trong cùng hóa đơn
   const mergedInputMap = new Map<
     string,
-    { medicineId: string; unitName: string | null; inputQuantity: number }
+    {
+      medicineId: string;
+      unitName: string | null;
+      inputQuantity: number;
+      customUnitPrice: number | null;
+      updateMedicineSellPrice: boolean;
+    }
   >();
   for (const item of input.items) {
     const normalizedUnit = item.unitName?.trim() || null;
     const key = `${item.medicineId}|${(normalizedUnit ?? "").toLowerCase()}`;
     const existing = mergedInputMap.get(key);
+    const customPrice =
+      typeof item.customUnitPrice === "number" && item.customUnitPrice > 0
+        ? Math.trunc(item.customUnitPrice)
+        : null;
+    const shouldSavePrice = Boolean(item.updateMedicineSellPrice);
+
     if (existing) {
       existing.inputQuantity += item.quantity;
+      if (customPrice !== null) {
+        existing.customUnitPrice = customPrice;
+      }
+      if (shouldSavePrice) {
+        existing.updateMedicineSellPrice = true;
+      }
     } else {
       mergedInputMap.set(key, {
         medicineId: item.medicineId,
         unitName: normalizedUnit,
         inputQuantity: item.quantity,
+        customUnitPrice: customPrice,
+        updateMedicineSellPrice: shouldSavePrice,
       });
     }
   }
@@ -94,12 +114,17 @@ export async function createSaleInvoice(
 
       const medicineById = new Map(fetchedMedicines.map((m) => [m.id, m]));
 
-      // Chuẩn hóa đơn vị bán + tính baseQty & giá bán từ DB (không tin giá client gửi)
+      // Chuẩn hóa đơn vị bán + tính baseQty & giá bán từ DB
+      // Bảo mật: thuốc đã có giá bán (> 0) luôn lấy giá từ DB; chỉ cho phép nhập đơn giá trực tiếp khi thuốc chưa có giá bán (<= 0)
+      const pendingMedicinePriceUpdates = new Map<string, number>();
+      const pendingUnitPriceUpdates = new Map<string, number>();
+
       const resolvedLines = mergedInputLines.map((line) => {
         const medicine = medicineById.get(line.medicineId)!;
         let resolvedUnitName = medicine.unit;
         let resolvedConversionRate = 1;
         let resolvedUnitSellPrice = medicine.sellPrice;
+        let matchedUnitId: string | null = null;
 
         if (
           line.unitName &&
@@ -114,9 +139,31 @@ export async function createSaleInvoice(
               400
             );
           }
+          matchedUnitId = matchedUnit.id;
           resolvedUnitName = matchedUnit.name;
           resolvedConversionRate = matchedUnit.conversionRate;
           resolvedUnitSellPrice = matchedUnit.sellPrice;
+        }
+
+        if (resolvedUnitSellPrice <= 0) {
+          if (!line.customUnitPrice || line.customUnitPrice <= 0) {
+            throw new AppError(
+              `Thuốc "${medicine.name}" (${resolvedUnitName}) chưa có giá bán. Vui lòng nhập đơn giá lớn hơn 0 trước khi thanh toán.`,
+              400
+            );
+          }
+          resolvedUnitSellPrice = line.customUnitPrice;
+
+          if (line.updateMedicineSellPrice) {
+            if (matchedUnitId) {
+              pendingUnitPriceUpdates.set(matchedUnitId, line.customUnitPrice);
+            } else {
+              pendingMedicinePriceUpdates.set(
+                medicine.id,
+                line.customUnitPrice
+              );
+            }
+          }
         }
 
         const baseQty = line.inputQuantity * resolvedConversionRate;
@@ -132,6 +179,20 @@ export async function createSaleInvoice(
           lineSubtotal,
         };
       });
+
+      // Cập nhật ngược lại giá bán cho các thuốc chưa có giá bán (nếu nhân viên chọn lưu giá)
+      for (const [medId, newSellPrice] of pendingMedicinePriceUpdates.entries()) {
+        await tx.medicine.update({
+          where: { id: medId },
+          data: { sellPrice: newSellPrice },
+        });
+      }
+      for (const [unitId, newSellPrice] of pendingUnitPriceUpdates.entries()) {
+        await tx.medicineUnit.update({
+          where: { id: unitId },
+          data: { sellPrice: newSellPrice },
+        });
+      }
 
       // Kiểm tra tổng baseQty theo từng medicineId không vượt quá tồn khả dụng
       const totalBaseQtyByMed = new Map<string, number>();

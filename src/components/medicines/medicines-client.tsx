@@ -46,7 +46,7 @@ interface MedicinesClientProps {
   isAdmin: boolean;
 }
 
-type StatusFilter = "all" | StockStatus | "inactive";
+type StatusFilter = "all" | StockStatus | "no_price" | "inactive";
 
 export function MedicinesClient({
   initialMedicines,
@@ -95,6 +95,7 @@ export function MedicinesClient({
     let inStock = 0;
     let lowStock = 0;
     let outOfStock = 0;
+    let noPrice = 0;
     let inactive = 0;
 
     for (const m of medicines) {
@@ -103,6 +104,7 @@ export function MedicinesClient({
         continue;
       }
       activeTotal++;
+      if (m.sellPrice <= 0) noPrice++;
       if (m.stockStatus === "in_stock") inStock++;
       else if (m.stockStatus === "low_stock") lowStock++;
       else outOfStock++;
@@ -112,6 +114,7 @@ export function MedicinesClient({
       in_stock: inStock,
       low_stock: lowStock,
       out_of_stock: outOfStock,
+      no_price: noPrice,
       inactive,
     };
   }, [medicines]);
@@ -121,6 +124,8 @@ export function MedicinesClient({
     return medicines.filter((m) => {
       if (statusFilter === "inactive") {
         if (m.isActive) return false;
+      } else if (statusFilter === "no_price") {
+        if (!m.isActive || m.sellPrice > 0) return false;
       } else {
         if (!m.isActive) return false;
         if (statusFilter !== "all" && m.stockStatus !== statusFilter) {
@@ -199,6 +204,7 @@ export function MedicinesClient({
     { key: "in_stock", label: "Đủ hàng", count: counts.in_stock },
     { key: "low_stock", label: "Sắp hết hàng", count: counts.low_stock },
     { key: "out_of_stock", label: "Hết hàng", count: counts.out_of_stock },
+    { key: "no_price", label: "Chưa có giá bán", count: counts.no_price },
     ...(isAdmin
       ? [
           {
@@ -237,6 +243,7 @@ export function MedicinesClient({
           <div className="flex flex-wrap gap-2">
             {filterTabs.map((tab) => {
               const active = statusFilter === tab.key;
+              const isNoPriceHighlight = tab.key === "no_price" && tab.count > 0;
               return (
                 <button
                   key={tab.key}
@@ -244,16 +251,22 @@ export function MedicinesClient({
                   onClick={() => setStatusFilter(tab.key)}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                     active
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-card text-muted-foreground hover:bg-muted"
+                      ? isNoPriceHighlight
+                        ? "border-orange-600 bg-orange-600 text-white"
+                        : "border-primary bg-primary text-primary-foreground"
+                      : isNoPriceHighlight
+                        ? "border-orange-300 bg-orange-50 text-orange-800 hover:bg-orange-100"
+                        : "border-border bg-card text-muted-foreground hover:bg-muted"
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[11px] ${
                       active
-                        ? "bg-white/20 text-primary-foreground"
-                        : "bg-muted text-foreground"
+                        ? "bg-white/20 text-white"
+                        : isNoPriceHighlight
+                          ? "bg-orange-200/80 text-orange-900"
+                          : "bg-muted text-foreground"
                     }`}
                   >
                     {tab.count}
@@ -337,7 +350,30 @@ export function MedicinesClient({
                       </TableCell>
                     )}
                     <TableCell className="text-right text-xs font-medium whitespace-nowrap">
-                      {formatVND(med.sellPrice)}
+                      {med.sellPrice > 0 ? (
+                        formatVND(med.sellPrice)
+                      ) : isAdmin && med.isActive ? (
+                        <button
+                          type="button"
+                          onClick={() => openEditDialog(med)}
+                          title="Bấm để cập nhật giá bán ngay"
+                          className="inline-flex cursor-pointer"
+                        >
+                          <Badge
+                            variant="warning"
+                            className="bg-orange-100 text-orange-800 border-orange-200 hover:bg-orange-200 transition-colors"
+                          >
+                            Chưa có giá
+                          </Badge>
+                        </button>
+                      ) : (
+                        <Badge
+                          variant="warning"
+                          className="bg-orange-100 text-orange-800 border-orange-200"
+                        >
+                          Chưa có giá
+                        </Badge>
+                      )}
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap">
                       <div className="font-semibold">

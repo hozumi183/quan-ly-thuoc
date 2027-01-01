@@ -20,6 +20,7 @@ import {
   X,
   Tag,
   Package,
+  AlertTriangle,
 } from "lucide-react";
 import { allocateFefoBatches } from "@/lib/fefo";
 import { getTodayDateOnlyUtc } from "@/lib/date-vn";
@@ -91,6 +92,10 @@ interface CartItem {
   unitName?: string;
   /** Hệ số quy đổi về đơn vị cơ bản (mặc định = 1) */
   conversionRate?: number;
+  /** Đơn giá nhập trực tiếp tại quầy khi thuốc chưa có giá bán trong DB (sellPrice <= 0) */
+  customUnitPrice?: string;
+  /** Tự động lưu giá nhập tay làm giá bán mặc định cho thuốc trong DB */
+  savePriceToMedicine?: boolean;
 }
 
 function resolveCartUnit(
@@ -249,6 +254,12 @@ export function PosClient({
                         ...(Number.isInteger(c.conversionRate) &&
                         (c.conversionRate ?? 0) >= 1
                           ? { conversionRate: c.conversionRate }
+                          : {}),
+                        ...(typeof c.customUnitPrice === "string"
+                          ? { customUnitPrice: c.customUnitPrice }
+                          : {}),
+                        ...(typeof c.savePriceToMedicine === "boolean"
+                          ? { savePriceToMedicine: c.savePriceToMedicine }
                           : {}),
                       }))
                   : [],
@@ -450,10 +461,22 @@ export function PosClient({
         const med = medicineMap.get(item.medicineId);
         if (!med) return null;
 
-        const { unitName, conversionRate, unitSellPrice } = resolveCartUnit(
-          med,
-          item
-        );
+        const { unitName, conversionRate, unitSellPrice: dbUnitSellPrice } =
+          resolveCartUnit(med, item);
+        const isMissingDbPrice = dbUnitSellPrice <= 0;
+        const parsedCustomPrice = item.customUnitPrice
+          ? Number.parseInt(item.customUnitPrice, 10)
+          : 0;
+        const effectiveUnitSellPrice = isMissingDbPrice
+          ? Number.isFinite(parsedCustomPrice) && parsedCustomPrice > 0
+            ? parsedCustomPrice
+            : 0
+          : dbUnitSellPrice;
+        const savePriceToMedicine = item.savePriceToMedicine ?? true;
+        const priceError =
+          effectiveUnitSellPrice <= 0
+            ? "Thuốc chưa có giá bán — vui lòng nhập đơn giá > 0"
+            : null;
         const baseQty = item.quantity * conversionRate;
         const maxInputQty = Math.floor(med.validStock / conversionRate);
 
@@ -483,10 +506,15 @@ export function PosClient({
           quantity: item.quantity,
           unitName,
           conversionRate,
-          unitSellPrice,
+          dbUnitSellPrice,
+          isMissingDbPrice,
+          customUnitPrice: item.customUnitPrice ?? "",
+          savePriceToMedicine,
+          unitSellPrice: effectiveUnitSellPrice,
+          priceError,
           baseQty,
           maxInputQty,
-          subtotal: item.quantity * unitSellPrice,
+          subtotal: item.quantity * effectiveUnitSellPrice,
           fefoAllocations,
           stockError,
         };
@@ -534,6 +562,9 @@ export function PosClient({
   }, [subtotalAmount]);
 
   const hasStockError = cartDetails.some((line) => Boolean(line.stockError));
+  const hasMissingPriceError = cartDetails.some(
+    (line) => line.unitSellPrice <= 0
+  );
 
   const paidAmount = customerPaid ? Number(customerPaid) : 0;
   const hasPaidInput = customerPaid.trim() !== "";
@@ -623,6 +654,7 @@ export function PosClient({
           !submitting &&
           cart.length > 0 &&
           !hasStockError &&
+          !hasMissingPriceError &&
           !discountError
         ) {
           checkoutFormRef.current?.requestSubmit();
@@ -662,6 +694,7 @@ export function PosClient({
     submitting,
     cart.length,
     hasStockError,
+    hasMissingPriceError,
     discountError,
     search,
   ]);
@@ -686,6 +719,15 @@ export function PosClient({
 
     const targetUnitName = preferredUnit?.unitName ?? med.unit;
     const targetRate = preferredUnit?.conversionRate ?? 1;
+    const targetUnitInfo = resolveCartUnit(med, {
+      unitName: targetUnitName,
+      conversionRate: targetRate,
+    });
+    if (targetUnitInfo.unitSellPrice <= 0) {
+      toast.warning(
+        `Thuốc "${med.name}" chưa có giá bán — vui lòng nhập trực tiếp giá bán trong giỏ hàng.`
+      );
+    }
 
     clearQtyDraft(med.id);
     patchActiveTab((tab) => {
@@ -764,10 +806,33 @@ export function PosClient({
             quantity: 1,
             unitName: targetUnitName,
             conversionRate: targetRate,
+            ...(targetUnitInfo.unitSellPrice <= 0
+              ? { customUnitPrice: "", savePriceToMedicine: true }
+              : {}),
           },
         ],
       };
     });
+  }
+
+  function updateCartCustomPrice(medicineId: string, priceValue: string) {
+    patchActiveTab((tab) => ({
+      cart: tab.cart.map((c) =>
+        c.medicineId === medicineId
+          ? { ...c, customUnitPrice: priceValue }
+          : c
+      ),
+    }));
+  }
+
+  function updateCartSavePriceFlag(medicineId: string, checked: boolean) {
+    patchActiveTab((tab) => ({
+      cart: tab.cart.map((c) =>
+        c.medicineId === medicineId
+          ? { ...c, savePriceToMedicine: checked }
+          : c
+      ),
+    }));
   }
 
   function updateCartUnit(medicineId: string, nextUnitName: string) {
@@ -782,6 +847,12 @@ export function PosClient({
       return;
     }
 
+    if (resolved.unitSellPrice <= 0) {
+      toast.warning(
+        `Đơn vị "${resolved.unitName}" của "${med.name}" chưa có giá bán — vui lòng nhập đơn giá trong giỏ hàng.`
+      );
+    }
+
     const maxInputQty = Math.floor(med.validStock / resolved.conversionRate);
     clearQtyDraft(medicineId);
 
@@ -794,6 +865,11 @@ export function PosClient({
           quantity: safeQty,
           unitName: resolved.unitName,
           conversionRate: resolved.conversionRate,
+          customUnitPrice: resolved.unitSellPrice <= 0 ? "" : undefined,
+          savePriceToMedicine:
+            resolved.unitSellPrice <= 0
+              ? (c.savePriceToMedicine ?? true)
+              : undefined,
         };
       }),
     }));
@@ -1239,7 +1315,15 @@ export function PosClient({
    * Cập nhật tồn kho tức thì ở client chỉ cho các thuốc vừa bán
    * (tránh tải lại toàn bộ 1.500–3.000 thuốc sau mỗi đơn hàng).
    */
-  function applySoldInvoiceLocally(createdInvoice: SaleInvoiceDTO) {
+  function applySoldInvoiceLocally(
+    createdInvoice: SaleInvoiceDTO,
+    savedPrices?: {
+      medicineId: string;
+      unitName: string;
+      conversionRate: number;
+      sellPrice: number;
+    }[]
+  ) {
     const deductedByMedicine = new Map<string, Map<string, number>>();
     for (const item of createdInvoice.items) {
       let batchDeducts = deductedByMedicine.get(item.medicineId);
@@ -1251,32 +1335,59 @@ export function PosClient({
       batchDeducts.set(key, (batchDeducts.get(key) ?? 0) + item.quantity);
     }
 
+    const savedPriceMap = new Map<
+      string,
+      { unitName: string; conversionRate: number; sellPrice: number }
+    >();
+    for (const sp of savedPrices ?? []) {
+      savedPriceMap.set(sp.medicineId, sp);
+    }
+
     setMedicines((prev) =>
       prev.map((med) => {
         const batchDeducts = deductedByMedicine.get(med.id);
-        if (!batchDeducts) return med;
+        const savedPrice = savedPriceMap.get(med.id);
+        if (!batchDeducts && !savedPrice) return med;
 
-        const nextValidBatches = med.validBatches
-          .map((batch) => {
-            const deducted =
-              batchDeducts.get(batch.id) ??
-              batchDeducts.get(batch.batchNumber) ??
-              0;
-            if (deducted <= 0) return batch;
-            return {
-              ...batch,
-              remainingQty: Math.max(0, batch.remainingQty - deducted),
-            };
-          })
-          .filter((batch) => batch.remainingQty > 0);
+        const nextValidBatches = batchDeducts
+          ? med.validBatches
+              .map((batch) => {
+                const deducted =
+                  batchDeducts.get(batch.id) ??
+                  batchDeducts.get(batch.batchNumber) ??
+                  0;
+                if (deducted <= 0) return batch;
+                return {
+                  ...batch,
+                  remainingQty: Math.max(0, batch.remainingQty - deducted),
+                };
+              })
+              .filter((batch) => batch.remainingQty > 0)
+          : med.validBatches;
 
         const nextValidStock = nextValidBatches.reduce(
           (sum, b) => sum + b.remainingQty,
           0
         );
 
+        let nextSellPrice = med.sellPrice;
+        let nextUnits = med.units;
+        if (savedPrice && savedPrice.sellPrice > 0) {
+          if (savedPrice.conversionRate <= 1) {
+            nextSellPrice = savedPrice.sellPrice;
+          } else {
+            nextUnits = med.units.map((u) =>
+              u.name.toLowerCase() === savedPrice.unitName.toLowerCase()
+                ? { ...u, sellPrice: savedPrice.sellPrice }
+                : u
+            );
+          }
+        }
+
         return {
           ...med,
+          sellPrice: nextSellPrice,
+          units: nextUnits,
           validStock: nextValidStock,
           validBatches: nextValidBatches,
         };
@@ -1299,6 +1410,13 @@ export function PosClient({
       return;
     }
 
+    if (hasMissingPriceError) {
+      toast.error(
+        "Trong giỏ hàng vẫn còn thuốc chưa có giá bán (đơn giá ≤ 0đ). Vui lòng nhập giá bán trước khi thanh toán."
+      );
+      return;
+    }
+
     if (hasStockError) {
       toast.error(
         "Có mặt hàng vượt quá số lượng tồn kho khả dụng. Vui lòng điều chỉnh lại."
@@ -1311,41 +1429,75 @@ export function PosClient({
       return;
     }
 
+    const savedPricesToSync: {
+      medicineId: string;
+      unitName: string;
+      conversionRate: number;
+      sellPrice: number;
+    }[] = [];
+
     const normalizedCart = cart.map((item) => {
       const med = medicineMap.get(item.medicineId);
       const resolved = med
         ? resolveCartUnit(med, item)
         : {
-            unitName: item.unitName,
+            unitName: item.unitName ?? "",
             conversionRate: item.conversionRate ?? 1,
+            unitSellPrice: 0,
           };
-      const draft = qtyDrafts[item.medicineId];
-      if (draft === undefined) {
-        return {
-          medicineId: item.medicineId,
-          quantity: item.quantity,
+      const isMissingDbPrice = med ? resolved.unitSellPrice <= 0 : false;
+      const customPriceNum =
+        isMissingDbPrice && item.customUnitPrice
+          ? Number.parseInt(item.customUnitPrice, 10)
+          : 0;
+      const shouldUpdateMedPrice =
+        isMissingDbPrice &&
+        customPriceNum > 0 &&
+        (item.savePriceToMedicine ?? true);
+
+      if (shouldUpdateMedPrice && med) {
+        savedPricesToSync.push({
+          medicineId: med.id,
           unitName: resolved.unitName,
           conversionRate: resolved.conversionRate,
-        };
+          sellPrice: customPriceNum,
+        });
       }
-      const parsed = Number.parseInt(draft.trim(), 10);
-      const maxInputQty = med
-        ? Math.max(1, Math.floor(med.validStock / resolved.conversionRate))
-        : parsed;
-      const safeQty =
-        Number.isNaN(parsed) || parsed < 1
-          ? 1
-          : Math.min(parsed, maxInputQty);
+
+      const draft = qtyDrafts[item.medicineId];
+      let safeQty = item.quantity;
+      if (draft !== undefined) {
+        const parsed = Number.parseInt(draft.trim(), 10);
+        const maxInputQty = med
+          ? Math.max(1, Math.floor(med.validStock / resolved.conversionRate))
+          : parsed;
+        safeQty =
+          Number.isNaN(parsed) || parsed < 1
+            ? 1
+            : Math.min(parsed, maxInputQty);
+      }
+
       return {
         medicineId: item.medicineId,
         quantity: safeQty,
-        unitName: resolved.unitName,
+        unitName: resolved.unitName || undefined,
         conversionRate: resolved.conversionRate,
+        ...(isMissingDbPrice && customPriceNum > 0
+          ? {
+              customUnitPrice: customPriceNum,
+              updateMedicineSellPrice: shouldUpdateMedPrice,
+            }
+          : {}),
       };
     });
 
     if (Object.keys(qtyDrafts).length > 0) {
-      patchActiveTab({ cart: normalizedCart });
+      patchActiveTab({
+        cart: cart.map((c, i) => ({
+          ...c,
+          quantity: normalizedCart[i]?.quantity ?? c.quantity,
+        })),
+      });
       setQtyDrafts({});
     }
 
@@ -1376,7 +1528,7 @@ export function PosClient({
 
       const createdInvoice = data.invoice as SaleInvoiceDTO;
       setQtyDrafts({});
-      applySoldInvoiceLocally(createdInvoice);
+      applySoldInvoiceLocally(createdInvoice, savedPricesToSync);
 
       // Xóa tab đã thanh toán & chuyển sang tab còn lại (hoặc reset Đơn 1)
       setOrderTabs((prev) => {
@@ -1621,9 +1773,18 @@ export function PosClient({
                               {med.activeIngredient}
                             </p>
                             <div className="flex items-center gap-3 mt-1 text-xs flex-wrap">
-                              <span className="font-semibold text-foreground">
-                                {formatVND(med.sellPrice)} / {med.unit}
-                              </span>
+                              {med.sellPrice > 0 ? (
+                                <span className="font-semibold text-foreground">
+                                  {formatVND(med.sellPrice)} / {med.unit}
+                                </span>
+                              ) : (
+                                <Badge
+                                  variant="warning"
+                                  className="bg-orange-100 text-orange-800 border-orange-200 text-[10px] px-1.5 py-0"
+                                >
+                                  Thuốc chưa có giá bán
+                                </Badge>
+                              )}
                               {med.units && med.units.length > 0 && (
                                 <span className="text-[11px] text-primary/90">
                                   {med.units
@@ -1856,7 +2017,11 @@ export function PosClient({
                       return (
                         <div
                           key={line.medicine.id}
-                          className="rounded-lg border border-border bg-muted/20 p-3 space-y-2"
+                          className={`rounded-lg border p-3 space-y-2 ${
+                            line.unitSellPrice <= 0
+                              ? "border-orange-300 bg-orange-50/40"
+                              : "border-border bg-muted/20"
+                          }`}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
@@ -1864,9 +2029,18 @@ export function PosClient({
                                 {line.medicine.name}
                               </p>
                               <p className="text-xs text-muted-foreground">
-                                {formatVND(line.unitSellPrice)} /{" "}
-                                {line.unitName} • Tồn:{" "}
-                                {line.medicine.validStock} {line.medicine.unit}
+                                {line.unitSellPrice > 0 ? (
+                                  <>
+                                    {formatVND(line.unitSellPrice)} /{" "}
+                                    {line.unitName}
+                                  </>
+                                ) : (
+                                  <span className="text-orange-700 font-medium">
+                                    Chưa có giá bán / {line.unitName}
+                                  </span>
+                                )}{" "}
+                                • Tồn: {line.medicine.validStock}{" "}
+                                {line.medicine.unit}
                               </p>
                             </div>
                             <Button
@@ -1880,6 +2054,48 @@ export function PosClient({
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           </div>
+
+                          {/* Nhập trực tiếp giá bán khi thuốc chưa có giá bán (sellPrice <= 0) */}
+                          {line.isMissingDbPrice && (
+                            <div className="rounded-md border border-orange-200 bg-orange-50/80 p-2.5 space-y-2">
+                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-orange-800">
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-orange-600" />
+                                <span>
+                                  Thuốc chưa có giá bán — nhập đơn giá để bán:
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <CurrencyInput
+                                  value={line.customUnitPrice}
+                                  onValueChange={(val) =>
+                                    updateCartCustomPrice(line.medicine.id, val)
+                                  }
+                                  onKeyDown={preventEnterSubmit}
+                                  placeholder={`Nhập giá bán / ${line.unitName}...`}
+                                  className="h-8 text-xs font-semibold bg-white"
+                                />
+                                <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                                  đ / {line.unitName}
+                                </span>
+                              </div>
+                              <label className="flex items-center gap-1.5 text-[11px] text-orange-900 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={line.savePriceToMedicine}
+                                  onChange={(e) =>
+                                    updateCartSavePriceFlag(
+                                      line.medicine.id,
+                                      e.target.checked
+                                    )
+                                  }
+                                  className="h-3.5 w-3.5 rounded border-orange-400 accent-primary"
+                                />
+                                <span>
+                                  Tự động cập nhật làm giá bán cho thuốc này
+                                </span>
+                              </label>
+                            </div>
+                          )}
 
                           {/* Chọn nhanh đơn vị bán (nếu thuốc có đơn vị quy đổi) */}
                           {hasExtraUnits && (
@@ -2299,6 +2515,19 @@ export function PosClient({
                     </div>
                   )}
 
+                  {hasMissingPriceError && (
+                    <div className="rounded-md border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-800 flex items-start gap-2">
+                      <AlertTriangle className="h-4 w-4 text-orange-600 shrink-0 mt-0.5" />
+                      <span>
+                        Trong giỏ vẫn còn mặt hàng{" "}
+                        <span className="font-semibold">
+                          chưa có giá bán (đơn giá ≤ 0đ)
+                        </span>
+                        . Vui lòng nhập giá bán trước khi thanh toán.
+                      </span>
+                    </div>
+                  )}
+
                   <Button
                     type="submit"
                     className="w-full"
@@ -2307,6 +2536,7 @@ export function PosClient({
                       submitting ||
                       cart.length === 0 ||
                       hasStockError ||
+                      hasMissingPriceError ||
                       Boolean(discountError)
                     }
                   >

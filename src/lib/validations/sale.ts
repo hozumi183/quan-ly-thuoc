@@ -34,6 +34,14 @@ export const saleItemInputSchema = z.object({
     .min(1, "Hệ số quy đổi phải >= 1")
     .max(100_000, "Hệ số quy đổi quá lớn")
     .optional(),
+  customUnitPrice: z.coerce
+    .number()
+    .int("Đơn giá bán nhập tay phải là số nguyên (VNĐ)")
+    .min(1, "Đơn giá bán phải lớn hơn 0")
+    .max(100_000_000, "Đơn giá bán tối đa 100.000.000 VNĐ")
+    .optional()
+    .nullable(),
+  updateMedicineSellPrice: z.boolean().optional(),
 });
 
 export const createSaleInvoiceSchema = z.object({
