@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import * as XLSX from "xlsx";
+import {
+  buildImportExcelTemplateBuffer,
+  calculateExcelImportCost,
+  EXCEL_EXPIRY_FORMAT_NOTE,
+  EXCEL_IMPORT_TEMPLATE_HEADERS,
+  formatIsoDateToVnDisplay,
+  normalizeHeader,
+  parseDecimalNumber,
+  parseExcelCodeOrBatch,
+  parseExcelExpiryDate,
+  parseExcelExpiryDateToUtc,
+  parseInteger,
+  parseVatPercent,
+} from "../src/lib/excel-parse";
+
+let passed = 0;
+function test(name: string, fn: () => void) {
+  fn();
+  passed += 1;
+  console.log(`PASS: ${name}`);
+}
+
+// 1. Date parsing tests
+test("dd/mm/yyyy formats (/, -, ., trim)", () => {
+  assert.equal(parseExcelExpiryDate("21/08/2029"), "2029-08-21");
+  assert.equal(parseExcelExpiryDate("5/8/2029"), "2029-08-05");
+  assert.equal(parseExcelExpiryDate("  21-08-2029  "), "2029-08-21");
+  assert.equal(parseExcelExpiryDate("21.08.2029"), "2029-08-21");
+  assert.equal(parseExcelExpiryDate("29/02/2028"), "2028-02-29");
+  assert.equal(formatIsoDateToVnDisplay("2029-08-21"), "21/08/2029");
+});
+
+test("dd/mm/yy formats (2-digit year -> 20yy)", () => {
+  assert.equal(parseExcelExpiryDate("21/08/29"), "2029-08-21");
+  assert.equal(parseExcelExpiryDate("5/8/29"), "2029-08-05");
+  assert.equal(parseExcelExpiryDate("21-08-29"), "2029-08-21");
+  assert.equal(parseExcelExpiryDate("21.08.29"), "2029-08-21");
+});
+
+test("mm/yyyy formats (last day of month & leap year)", () => {
+  assert.equal(parseExcelExpiryDate("08/2029"), "2029-08-31");
+  assert.equal(parseExcelExpiryDate("8/2029"), "2029-08-31");
+  assert.equal(parseExcelExpiryDate("08-2029"), "2029-08-31");
+  assert.equal(parseExcelExpiryDate("08.2029"), "2029-08-31");
+  assert.equal(parseExcelExpiryDate("02/2028"), "2028-02-29"); // Leap year
+  assert.equal(parseExcelExpiryDate("02/2029"), "2029-02-28"); // Non-leap year
+  assert.equal(parseExcelExpiryDate("04/2029"), "2029-04-30");
+});
+
+test("mm/yy formats (20yy & last day of month)", () => {
+  assert.equal(parseExcelExpiryDate("08/29"), "2029-08-31");
+  assert.equal(parseExcelExpiryDate("8/29"), "2029-08-31");
+  assert.equal(parseExcelExpiryDate("02/28"), "2028-02-29");
+  assert.equal(parseExcelExpiryDate("02-29"), "2029-02-28");
+  assert.equal(parseExcelExpiryDate("11.29"), "2029-11-30");
+});
+
+test("ISO yyyy-mm-dd, Excel Serial Date, and UTC Date safety", () => {
+  assert.equal(parseExcelExpiryDate("2029-08-21"), "2029-08-21");
+  assert.equal(parseExcelExpiryDate("2029-08-21T00:00:00.000Z"), "2029-08-21");
+  assert.equal(parseExcelExpiryDate("2029/08/21"), "2029-08-21");
+  // Excel Serial Date for 2029-08-21 = 47351
+  assert.equal(parseExcelExpiryDate(47351), "2029-08-21");
+  // Date object
+  assert.equal(
+    parseExcelExpiryDate(new Date(Date.UTC(2029, 7, 21))),
+    "2029-08-21"
+  );
+  // UTC Date helper (no timezone shift)
+  const utc = parseExcelExpiryDateToUtc("02/2028");
+  assert.ok(utc instanceof Date);
+  assert.equal(utc.toISOString(), "2028-02-29T00:00:00.000Z");
+});
+
+test("Invalid dates are strictly rejected", () => {
+  assert.equal(parseExcelExpiryDate("31/02/2029"), null);
+  assert.equal(parseExcelExpiryDate("29/02/2029"), null);
+  assert.equal(parseExcelExpiryDate("31/04/2029"), null);
+  assert.equal(parseExcelExpiryDate("13/2029"), null);
+  assert.equal(parseExcelExpiryDate("13/29"), null);
+  assert.equal(parseExcelExpiryDate("00/2029"), null);
+  assert.equal(parseExcelExpiryDate("21/13/2029"), null);
+  assert.equal(parseExcelExpiryDate("21/13/29"), null);
+  assert.equal(parseExcelExpiryDate("00/08/2029"), null);
+  assert.equal(parseExcelExpiryDate("not-a-date"), null);
+  assert.equal(parseExcelExpiryDate(""), null);
+  assert.equal(parseExcelExpiryDate(0), null);
+  assert.equal(parseExcelExpiryDate(-10), null);
+});
+
+// 2. VAT & Header normalization tests
+test("VAT header variants normalize to 'vat'", () => {
+  assert.equal(normalizeHeader("VAT"), "vat");
+  assert.equal(normalizeHeader("VAT%"), "vat");
+  assert.equal(normalizeHeader("VAT %"), "vat");
+  assert.equal(normalizeHeader("VAT (%)"), "vat");
+});
+
+test("parseVatPercent normalizes numbers, strings, and Excel decimals to 0-100", () => {
+  assert.equal(parseVatPercent(""), 0);
+  assert.equal(parseVatPercent(null), 0);
+  assert.equal(parseVatPercent(undefined), 0);
+  assert.equal(parseVatPercent(0), 0);
+  assert.equal(parseVatPercent(5), 5);
+  assert.equal(parseVatPercent(8), 8);
+  assert.equal(parseVatPercent(10), 10);
+  assert.equal(parseVatPercent("5%"), 5);
+  assert.equal(parseVatPercent(" 8 % "), 8);
+  assert.equal(parseVatPercent("10%"), 10);
+  assert.equal(parseVatPercent(0.05), 5);
+  assert.equal(parseVatPercent(0.08), 8);
+  assert.equal(parseVatPercent(0.1), 10);
+  assert.equal(parseVatPercent("0.05"), 5);
+  assert.equal(parseVatPercent("5,5%"), 5.5);
+  assert.ok(Number.isNaN(parseVatPercent(-5)));
+  assert.ok(Number.isNaN(parseVatPercent(120)));
+  assert.ok(Number.isNaN(parseVatPercent("abc")));
+});
+
+// 3. Batch number leading-zero preservation & numeric parsing
+test("Batch/code preserves leading zeros", () => {
+  assert.equal(parseExcelCodeOrBatch("0081225"), "0081225");
+  assert.equal(parseExcelCodeOrBatch(" 04726 "), "04726");
+  assert.equal(parseExcelCodeOrBatch(81225, "0081225"), "0081225");
+  assert.equal(parseExcelCodeOrBatch(4726, "04726"), "04726");
+  assert.equal(parseExcelCodeOrBatch(12345, "12,345"), "12345");
+});
+
+test("parseInteger and parseDecimalNumber", () => {
+  assert.equal(parseInteger("50"), 50);
+  assert.ok(Number.isNaN(parseInteger("10.5")));
+  assert.equal(parseDecimalNumber("18.000"), 18000);
+  assert.equal(parseDecimalNumber("1.250.000,50"), 1250000.5);
+  assert.equal(parseDecimalNumber("12380.95"), 12380.95);
+  assert.equal(parseDecimalNumber("", 0), 0);
+});
+
+// 4. Cost calculation formula (Discount + VAT)
+test("calculateExcelImportCost computes discount + VAT accurately", () => {
+  const c1 = calculateExcelImportCost({
+    quantity: 10,
+    unitPrice: 10000,
+    totalDiscount: 5000,
+    vatPercent: 8,
+  });
+  assert.equal(c1.subtotalBeforeVat, 95000);
+  assert.equal(c1.subtotalAfterVat, 102600);
+  assert.equal(c1.effectiveUnitCost, 10260);
+
+  const c2 = calculateExcelImportCost({
+    quantity: 50,
+    unitPrice: 18000,
+    totalDiscount: 50000,
+    vatPercent: 5,
+  });
+  assert.equal(c2.subtotalBeforeVat, 850000);
+  assert.equal(c2.subtotalAfterVat, 892500);
+  assert.equal(c2.effectiveUnitCost, 17850);
+
+  // Rounding unit cost
+  const c3 = calculateExcelImportCost({
+    quantity: 3,
+    unitPrice: 10000,
+    totalDiscount: 1000,
+    vatPercent: 10,
+  });
+  assert.equal(c3.subtotalBeforeVat, 29000);
+  assert.equal(c3.subtotalAfterVat, 31900);
+  assert.equal(c3.effectiveUnitCost, 10633);
+
+  // Discount larger than gross clamps to 0
+  const c4 = calculateExcelImportCost({
+    quantity: 5,
+    unitPrice: 1000,
+    totalDiscount: 99999,
+    vatPercent: 10,
+  });
+  assert.equal(c4.subtotalBeforeVat, 0);
+  assert.equal(c4.subtotalAfterVat, 0);
+  assert.equal(c4.effectiveUnitCost, 0);
+});
+
+// 5. Template workbook roundtrip test
+test("buildImportExcelTemplateBuffer produces exact 9-column template with guide", () => {
+  const buf = buildImportExcelTemplateBuffer("MauTonDauKy");
+  const wb = XLSX.read(buf, { type: "buffer" });
+  assert.equal(wb.SheetNames[0], "MauTonDauKy");
+  assert.equal(wb.SheetNames[1], "HuongDan");
+
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const rowsAoa = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+    header: 1,
+    defval: "",
+  });
+  assert.deepEqual(rowsAoa[0], [...EXCEL_IMPORT_TEMPLATE_HEADERS]);
+  assert.equal(rowsAoa[0].length, 9);
+
+  // Sample rows preserve leading zeros and parse expiry dates cleanly
+  assert.equal(rowsAoa[1][2], "0081225");
+  assert.equal(parseExcelExpiryDate(rowsAoa[1][3]), "2029-08-21");
+  assert.equal(rowsAoa[2][2], "04726");
+  assert.equal(parseExcelExpiryDate(rowsAoa[2][3]), "2029-08-31");
+  assert.equal(parseExcelExpiryDate(rowsAoa[3][3]), "2029-08-31");
+
+  // Guide sheet contains exact expiry note
+  const guideWs = wb.Sheets["HuongDan"];
+  const guideAoa = XLSX.utils.sheet_to_json<string[]>(guideWs, {
+    header: 1,
+    defval: "",
+  });
+  const guideText = guideAoa.flat().join(" ");
+  assert.ok(guideText.includes(EXCEL_EXPIRY_FORMAT_NOTE));
+});
+
+console.log(`\nALL ${passed} TESTS PASSED!`);

@@ -47,6 +47,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ExcelImportCard } from "@/components/imports/excel-import-card";
 
 interface ImportsClientProps {
   initialReceipts: ImportReceiptDTO[];
@@ -81,11 +82,13 @@ function createEmptyRow(): DraftImportRow {
 export function ImportsClient({
   initialReceipts,
   initialSuppliers,
-  medicines,
+  medicines: initialMedicines,
 }: ImportsClientProps) {
   const router = useRouter();
   const [receipts, setReceipts] = useState<ImportReceiptDTO[]>(initialReceipts);
   const [suppliers, setSuppliers] = useState<SupplierDTO[]>(initialSuppliers);
+  const [medicines, setMedicines] =
+    useState<MedicineOptionDTO[]>(initialMedicines);
 
   const [supplierName, setSupplierName] = useState(
     initialSuppliers[0]?.name ?? ""
@@ -282,6 +285,14 @@ export function ImportsClient({
     const data = await res.json();
     setReceipts(data.receipts);
     setSuppliers(data.suppliers);
+    if (Array.isArray(data.medicines)) {
+      setMedicines(data.medicines);
+    }
+  }
+
+  async function handleExcelImportSuccess() {
+    await refreshData();
+    router.refresh();
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -360,6 +371,17 @@ export function ImportsClient({
 
   return (
     <div className="space-y-6">
+      {/* Khối nhập nhanh từ Excel */}
+      <ExcelImportCard
+        mode="IMPORT"
+        importDate={importDate}
+        note={note}
+        supplierName={supplierName}
+        suppliers={suppliers}
+        onSupplierNameChange={setSupplierName}
+        onImportSuccess={handleExcelImportSuccess}
+      />
+
       {/* Form Tạo phiếu nhập kho */}
       <Card>
         <CardHeader className="pb-3">
