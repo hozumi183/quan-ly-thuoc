@@ -108,7 +108,7 @@ export function SettingsClient({
     try {
       await downloadFileFromApi(
         "/api/backup/export",
-        "PharmaStock_Backup.xlsx"
+        "NhaThuocTruongTho_Backup.xlsx"
       );
       toast.success("Đã tải xuống file sao lưu toàn bộ kho (.xlsx).");
     } catch (err) {
@@ -141,7 +141,7 @@ export function SettingsClient({
                   id="setting-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="VD: Nhà thuốc An Khang"
+                  placeholder="VD: Nhà thuốc Trường Thọ"
                   required
                 />
               </div>
@@ -312,7 +312,7 @@ export function SettingsClient({
               <div className="mx-auto max-w-[300px] rounded-lg border border-dashed border-border bg-white p-4 text-black text-[11px] leading-relaxed shadow-xs">
                 <div className="text-center pb-2 mb-2 border-b border-dashed border-black/60">
                   <p className="text-sm font-bold uppercase">
-                    {name.trim() || "Nhà thuốc PharmaStock"}
+                    {name.trim() || "Nhà thuốc Trường Thọ"}
                   </p>
                   {address.trim() && (
                     <p className="text-[10px]">{address.trim()}</p>

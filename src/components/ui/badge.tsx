@@ -7,15 +7,12 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "border-transparent bg-primary text-primary-foreground",
-        secondary: "border-transparent bg-secondary text-secondary-foreground",
-        destructive:
-          "border-transparent bg-red-100 text-red-700",
-        warning:
-          "border-transparent bg-amber-100 text-amber-800",
-        success:
-          "border-transparent bg-emerald-100 text-emerald-800",
-        outline: "border-border text-foreground",
+        default: "border-teal-200/80 bg-teal-50 text-teal-800",
+        secondary: "border-slate-200/80 bg-slate-100 text-slate-700",
+        destructive: "border-red-200/80 bg-red-50 text-red-700",
+        warning: "border-amber-200/80 bg-amber-50 text-amber-800",
+        success: "border-emerald-200/80 bg-emerald-50 text-emerald-700",
+        outline: "border-slate-200 bg-white text-slate-700",
       },
     },
     defaultVariants: {
@@ -29,7 +26,9 @@ export interface BadgeProps
     VariantProps<typeof badgeVariants> {}
 
 function Badge({ className, variant, ...props }: BadgeProps) {
-  return <div className={cn(badgeVariants({ variant }), className)} {...props} />;
+  return (
+    <div className={cn(badgeVariants({ variant }), className)} {...props} />
+  );
 }
 
 export { Badge, badgeVariants };

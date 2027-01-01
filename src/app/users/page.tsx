@@ -1,7 +1,12 @@
+import type { Metadata } from "next";
 import { prisma } from "@/lib/prisma";
 import { requirePageUser } from "@/lib/auth";
 import type { AdminUserItemDTO } from "@/lib/validations/auth";
 import { UsersClient } from "@/components/users/users-client";
+
+export const metadata: Metadata = {
+  title: "Quản lý tài khoản",
+};
 
 export const dynamic = "force-dynamic";
 

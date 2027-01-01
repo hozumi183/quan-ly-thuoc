@@ -13,8 +13,12 @@ export async function getPharmacySetting(): Promise<PharmacySettingDTO> {
       where: { id: DEFAULT_SETTING_ID },
     });
     if (!row) return DEFAULT_PHARMACY_SETTING;
+    const normalizedName =
+      !row.name?.trim() || row.name.trim() === "Nhà thuốc PharmaStock"
+        ? DEFAULT_PHARMACY_SETTING.name
+        : row.name;
     return {
-      name: row.name,
+      name: normalizedName,
       address: row.address,
       phone: row.phone,
       gppCode: row.gppCode,

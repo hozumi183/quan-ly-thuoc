@@ -12,9 +12,12 @@ const beVietnamPro = Be_Vietnam_Pro({
 });
 
 export const metadata: Metadata = {
-  title: "PharmaStock - Quản lý Kho Thuốc",
+  title: {
+    default: "Nhà thuốc Trường Thọ | Quản lý Kho & Bán hàng",
+    template: "%s | Nhà thuốc Trường Thọ",
+  },
   description:
-    "Hệ thống quản lý tồn kho, nhập hàng theo lô & hạn sử dụng và xuất bán FEFO cho nhà thuốc.",
+    "Hệ thống quản lý tồn kho, nhập hàng theo lô & hạn sử dụng và xuất bán FEFO cho Nhà thuốc Trường Thọ.",
 };
 
 export default async function RootLayout({

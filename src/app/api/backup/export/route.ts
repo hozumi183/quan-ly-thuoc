@@ -282,7 +282,7 @@ export async function GET() {
       bookType: "xlsx",
     }) as Buffer;
 
-    const filename = `PharmaStock_Backup_${fileStamp}.xlsx`;
+    const filename = `NhaThuocTruongTho_Backup_${fileStamp}.xlsx`;
 
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,

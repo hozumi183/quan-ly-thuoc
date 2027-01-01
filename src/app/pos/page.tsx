@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 import { requirePageUser } from "@/lib/auth";
 import { getPosPageData } from "@/lib/services/sale-service";
 import { getPharmacySetting } from "@/lib/services/settings-service";
 import { getDoseCombos } from "@/lib/services/combo-service";
 import { PosClient } from "@/components/pos/pos-client";
+
+export const metadata: Metadata = {
+  title: "Bán hàng (POS)",
+};
 
 export const dynamic = "force-dynamic";
 

@@ -2198,7 +2198,7 @@ export function PosClient({
                               </span>
                             </div>
 
-                            <span className="text-sm font-semibold">
+                            <span className="text-sm font-semibold tabular-nums">
                               {formatVND(line.subtotal)}
                             </span>
                           </div>
@@ -2329,7 +2329,7 @@ export function PosClient({
                       <span className="text-sm font-medium text-muted-foreground">
                         Thành tiền
                       </span>
-                      <span className="text-xl font-bold text-primary">
+                      <span className="text-xl font-bold text-primary tabular-nums">
                         {formatVND(totalAmount)}
                       </span>
                     </div>
@@ -2688,7 +2688,7 @@ export function PosClient({
         <section className="hidden print:block print-receipt">
           <div className="text-center pb-2 mb-2 border-b border-dashed border-black">
             <h1 className="text-sm font-bold uppercase tracking-wide">
-              {pharmacySetting.name}
+              {pharmacySetting.name || "Nhà thuốc Trường Thọ"}
             </h1>
             {pharmacySetting.address && (
               <p className="text-[10px] mt-0.5">{pharmacySetting.address}</p>

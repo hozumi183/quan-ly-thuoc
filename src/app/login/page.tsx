@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { LoginClient } from "@/components/auth/login-client";
+
+export const metadata: Metadata = {
+  title: "Đăng nhập",
+};
 
 export const dynamic = "force-dynamic";
 

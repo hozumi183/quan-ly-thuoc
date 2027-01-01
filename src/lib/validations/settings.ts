@@ -118,7 +118,7 @@ export interface PharmacySettingDTO {
 }
 
 export const DEFAULT_PHARMACY_SETTING: PharmacySettingDTO = {
-  name: "Nhà thuốc PharmaStock",
+  name: "Nhà thuốc Trường Thọ",
   address: "",
   phone: "",
   gppCode: "",

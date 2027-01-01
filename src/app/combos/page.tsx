@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 import { requirePageUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getDoseCombos } from "@/lib/services/combo-service";
 import { CombosClient } from "@/components/combos/combos-client";
 import type { ComboMedicineOption } from "@/components/combos/combo-form-dialog";
+
+export const metadata: Metadata = {
+  title: "Đơn liều mẫu",
+};
 
 export const dynamic = "force-dynamic";
 

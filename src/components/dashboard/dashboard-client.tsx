@@ -150,19 +150,21 @@ export function DashboardClient({
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
+                    <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                       Doanh thu hôm nay
                     </CardTitle>
-                    <TrendingUp className="h-4 w-4 text-emerald-600" />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                      <TrendingUp className="h-4 w-4" />
+                    </div>
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold text-emerald-700">
+                    <div className="text-2xl font-bold tracking-tight tabular-nums text-emerald-700">
                       {formatVND(kpis.todayRevenue)}
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                       {kpis.todayInvoiceCount} hóa đơn hợp lệ
                     </p>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
                       <span>
                         TM:{" "}
                         <strong className="text-foreground">
@@ -184,14 +186,16 @@ export function DashboardClient({
 
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
+                    <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                       Lợi nhuận gộp hôm nay
                     </CardTitle>
-                    <CircleDollarSign className="h-4 w-4 text-emerald-600" />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                      <CircleDollarSign className="h-4 w-4" />
+                    </div>
                   </CardHeader>
                   <CardContent>
                     <div
-                      className={`text-2xl font-bold ${
+                      className={`text-2xl font-bold tracking-tight tabular-nums ${
                         (kpis.todayGrossProfit ?? 0) >= 0
                           ? "text-emerald-700"
                           : "text-red-600"
@@ -199,13 +203,13 @@ export function DashboardClient({
                     >
                       {formatVND(kpis.todayGrossProfit ?? 0)}
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                       Tỷ suất lãi:{" "}
                       <strong className="text-foreground">
                         {todayMarginPct}%
                       </strong>
                     </p>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                    <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
                       Giá vốn: {formatVND(kpis.todayCogs ?? 0)}
                     </p>
                   </CardContent>
@@ -213,16 +217,18 @@ export function DashboardClient({
 
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
+                    <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                       Doanh thu tháng này
                     </CardTitle>
-                    <CalendarRange className="h-4 w-4 text-primary" />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
+                      <CalendarRange className="h-4 w-4" />
+                    </div>
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold">
+                    <div className="text-2xl font-bold tracking-tight tabular-nums text-slate-900">
                       {formatVND(kpis.monthRevenue ?? 0)}
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                       {kpis.monthInvoiceCount ?? 0} hóa đơn hợp lệ
                     </p>
                   </CardContent>
@@ -230,28 +236,30 @@ export function DashboardClient({
 
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
+                    <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                       Lợi nhuận gộp tháng này
                     </CardTitle>
-                    <CircleDollarSign className="h-4 w-4 text-primary" />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
+                      <CircleDollarSign className="h-4 w-4" />
+                    </div>
                   </CardHeader>
                   <CardContent>
                     <div
-                      className={`text-2xl font-bold ${
+                      className={`text-2xl font-bold tracking-tight tabular-nums ${
                         (kpis.monthGrossProfit ?? 0) >= 0
-                          ? "text-primary"
+                          ? "text-teal-700"
                           : "text-red-600"
                       }`}
                     >
                       {formatVND(kpis.monthGrossProfit ?? 0)}
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                       Tỷ suất lãi:{" "}
                       <strong className="text-foreground">
                         {monthMarginPct}%
                       </strong>
                     </p>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                    <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
                       Giá vốn: {formatVND(kpis.monthCogs ?? 0)}
                     </p>
                   </CardContent>
@@ -262,16 +270,18 @@ export function DashboardClient({
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
+                    <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                       Tổng giá trị vốn tồn kho hiện tại
                     </CardTitle>
-                    <Warehouse className="h-4 w-4 text-primary" />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
+                      <Warehouse className="h-4 w-4" />
+                    </div>
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold text-primary">
+                    <div className="text-2xl font-bold tracking-tight tabular-nums text-teal-700">
                       {formatVND(kpis.inventoryCostValue ?? 0)}
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                       Tính trên {kpis.activeBatchesCount} lô còn hạn &amp; tồn &gt; 0
                     </p>
                   </CardContent>
@@ -279,16 +289,18 @@ export function DashboardClient({
 
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
+                    <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                       Tổng mặt hàng thuốc
                     </CardTitle>
-                    <Pill className="h-4 w-4 text-primary" />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
+                      <Pill className="h-4 w-4" />
+                    </div>
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold">
+                    <div className="text-2xl font-bold tracking-tight tabular-nums text-slate-900">
                       {kpis.totalMedicines}
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                       {kpis.activeBatchesCount} lô đang tồn khả dụng
                     </p>
                   </CardContent>
@@ -296,13 +308,15 @@ export function DashboardClient({
 
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
+                    <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                       Cảnh báo kho &amp; hạn dùng
                     </CardTitle>
-                    <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+                      <AlertTriangle className="h-4 w-4" />
+                    </div>
                   </CardHeader>
                   <CardContent>
-                    <div className="flex items-baseline gap-3">
+                    <div className="flex items-baseline gap-3 tabular-nums">
                       <span className="text-2xl font-bold text-amber-700">
                         {kpis.lowStockCount}
                       </span>
@@ -317,7 +331,7 @@ export function DashboardClient({
                         lô cận hạn
                       </span>
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                       {kpis.expiredBatchesCount > 0
                         ? `${kpis.expiredBatchesCount} lô quá hạn`
                         : "Không có lô quá hạn"}
@@ -331,21 +345,23 @@ export function DashboardClient({
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">
+                  <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                     Doanh thu hôm nay của bạn
                   </CardTitle>
-                  <UserIcon className="h-4 w-4 text-emerald-600" />
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                    <UserIcon className="h-4 w-4" />
+                  </div>
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold text-emerald-700">
+                  <div className="text-2xl font-bold tracking-tight tabular-nums text-emerald-700">
                     {formatVND(kpis.todayRevenue)}
                   </div>
-                  <p className="text-xs text-muted-foreground mt-1">
+                  <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                     {kpis.todayInvoiceCount} hóa đơn do{" "}
                     <strong className="text-foreground">{userFullName}</strong>{" "}
                     lập
                   </p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
                     <span>
                       TM:{" "}
                       <strong className="text-foreground">
@@ -367,16 +383,18 @@ export function DashboardClient({
 
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">
+                  <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                     Danh mục thuốc đang bán
                   </CardTitle>
-                  <Pill className="h-4 w-4 text-primary" />
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
+                    <Pill className="h-4 w-4" />
+                  </div>
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">
+                  <div className="text-2xl font-bold tracking-tight tabular-nums text-slate-900">
                     {kpis.totalMedicines}
                   </div>
-                  <p className="text-xs text-muted-foreground mt-1">
+                  <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                     {kpis.activeBatchesCount} lô đang tồn khả dụng
                   </p>
                 </CardContent>
@@ -384,13 +402,15 @@ export function DashboardClient({
 
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">
+                  <CardTitle className="text-xs font-medium uppercase tracking-wide text-slate-500">
                     Cảnh báo kho &amp; hạn dùng
                   </CardTitle>
-                  <AlertTriangle className="h-4 w-4 text-amber-600" />
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+                    <AlertTriangle className="h-4 w-4" />
+                  </div>
                 </CardHeader>
                 <CardContent>
-                  <div className="flex items-baseline gap-3">
+                  <div className="flex items-baseline gap-3 tabular-nums">
                     <span className="text-2xl font-bold text-amber-700">
                       {kpis.lowStockCount}
                     </span>
@@ -405,7 +425,7 @@ export function DashboardClient({
                       lô cận hạn
                     </span>
                   </div>
-                  <p className="text-xs text-muted-foreground mt-1">
+                  <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                     {kpis.expiredBatchesCount > 0
                       ? `${kpis.expiredBatchesCount} lô quá hạn (chặn bán)`
                       : "Không có lô quá hạn"}

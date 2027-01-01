@@ -593,7 +593,7 @@ export function buildImportExcelTemplateBuffer(
   if (ws["D1"]) {
     ws["D1"].c = [
       {
-        a: "PharmaStock",
+        a: "Nhà thuốc Trường Thọ",
         t: `${EXCEL_EXPIRY_FORMAT_NOTE}\nVD: 21/08/2029, 21/08/29, 08/2029 (31/08/2029), 08/29 (31/08/2029).`,
       },
     ];
@@ -601,7 +601,7 @@ export function buildImportExcelTemplateBuffer(
   if (ws["G1"]) {
     ws["G1"].c = [
       {
-        a: "PharmaStock",
+        a: "Nhà thuốc Trường Thọ",
         t: "Đơn giá là Giá bán (VNĐ) của thuốc. Giá nhập mặc định = 0đ (có thể cập nhật sau trong Danh mục thuốc / Lô hàng).",
       },
     ];
