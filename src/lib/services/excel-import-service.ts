@@ -11,19 +11,23 @@ import type { CreatableReceiptType } from "@/lib/validations/import";
 import {
   calculateExcelImportCost,
   EXCEL_EXPIRY_FORMAT_NOTE,
+  findImportHeaderRowIndex,
   formatIsoDateToVnDisplay,
+  isIgnoredExcelSheetName,
   normalizeHeader,
   parseDecimalNumber,
+  parseDiscountAmount,
   parseExcelCodeOrBatch,
   parseExcelExpiryDate,
   parseInteger,
   parseVatPercent,
 } from "@/lib/excel-parse";
 
-const MAX_EXCEL_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
-const MAX_EXCEL_ROWS = 500;
-const MAX_RAW_SHEET_ROWS = 2000;
-const MAX_PREVIEW_ROWS = 50;
+const MAX_EXCEL_FILE_BYTES = 5 * 1024 * 1024; // 5 MB (hỗ trợ file nhiều sheet)
+const MAX_EXCEL_ROWS = 2000;
+const MAX_RAW_ROWS_PER_SHEET = 3000;
+const MAX_TOTAL_RAW_ROWS = 15000;
+const MAX_PREVIEW_ROWS = 100;
 
 function hasZipMagicBytes(buf: Buffer): boolean {
   return (
@@ -33,6 +37,10 @@ function hasZipMagicBytes(buf: Buffer): boolean {
     buf[2] === 0x03 &&
     buf[3] === 0x04
   );
+}
+
+function formatRowRef(sheetName: string, rowNum: number): string {
+  return `[Sheet ${sheetName} - Dòng ${rowNum}]`;
 }
 
 const excelImportRowSchema = z
@@ -92,13 +100,22 @@ const excelImportRowSchema = z
   });
 
 type ValidatedExcelRow = z.infer<typeof excelImportRowSchema> & {
+  sheetName: string;
   rowNum: number;
   subtotalBeforeVat: number;
   subtotalAfterVat: number;
   effectiveUnitCost: number;
 };
 
+export interface ExcelSheetSummaryDTO {
+  sheetName: string;
+  rowCount: number;
+  validCount: number;
+  errorCount: number;
+}
+
 export interface ExcelPreviewRowDTO {
+  sheetName: string;
   rowNum: number;
   code: string;
   matchedCode: string;
@@ -124,6 +141,7 @@ export interface ExcelImportPreviewDTO {
   validRowsCount: number;
   errorCount: number;
   errors: string[];
+  sheetsSummary: ExcelSheetSummaryDTO[];
   newMedicines: { code: string; name: string; unit: string }[];
   restoredMedicines: { code: string; name: string }[];
   totalQty: number;
@@ -205,7 +223,7 @@ export async function processExcelImportRequest(
       );
     }
 
-    // 2. Kiểm tra dung lượng file (<= 2MB) trước khi đọc buffer
+    // 2. Kiểm tra dung lượng file (<= 5MB) trước khi đọc buffer
     if (file.size <= 0) {
       return NextResponse.json(
         { error: "File Excel rỗng, không có dữ liệu." },
@@ -216,7 +234,7 @@ export async function processExcelImportRequest(
       return NextResponse.json(
         {
           error:
-            "Dung lượng file Excel vượt quá giới hạn cho phép (tối đa 2MB).",
+            "Dung lượng file Excel vượt quá giới hạn cho phép (tối đa 5MB).",
         },
         { status: 400 }
       );
@@ -236,223 +254,295 @@ export async function processExcelImportRequest(
     }
 
     const wb = XLSX.read(buffer, { type: "buffer" });
-    const firstSheetName = wb.SheetNames[0];
-    if (!firstSheetName) {
+    if (wb.SheetNames.length === 0) {
       return NextResponse.json(
         { error: "File Excel không có sheet dữ liệu nào." },
         { status: 400 }
       );
     }
 
-    const ws = wb.Sheets[firstSheetName];
-    const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, {
-      defval: "",
-      raw: true,
-    });
-    const formattedRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
-      ws,
-      {
-        defval: "",
-        raw: false,
-      }
-    );
+    // 4. Quét toàn bộ các sheet trong workbook, bỏ qua sheet hướng dẫn / rỗng / không có cột Tên hàng hóa
+    const parsedRows: ValidatedExcelRow[] = [];
+    const errors: string[] = [];
+    const sheetsSummary: ExcelSheetSummaryDTO[] = [];
+    let totalRawRowCount = 0;
+    let nonEmptyRowCount = 0;
+    let validSheetCount = 0;
+    const todayExpiry = getTodayDateOnlyUtc();
 
-    if (rawRows.length === 0) {
+    for (const sheetName of wb.SheetNames) {
+      if (isIgnoredExcelSheetName(sheetName)) {
+        continue;
+      }
+
+      const ws = wb.Sheets[sheetName];
+      if (!ws || !ws["!ref"]) {
+        continue;
+      }
+
+      const headerRowIdx = findImportHeaderRowIndex(ws);
+      if (headerRowIdx < 0) {
+        continue;
+      }
+
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, {
+        defval: "",
+        raw: true,
+        range: headerRowIdx,
+      });
+
+      if (rawRows.length === 0) {
+        continue;
+      }
+
+      if (rawRows.length > MAX_RAW_ROWS_PER_SHEET) {
+        return NextResponse.json(
+          {
+            error: `Sheet "${sheetName}" có quá nhiều dòng (${rawRows.length} dòng). Vui lòng chia nhỏ tối đa ${MAX_EXCEL_ROWS} dòng dữ liệu mỗi lần tải lên.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      totalRawRowCount += rawRows.length;
+      if (totalRawRowCount > MAX_TOTAL_RAW_ROWS) {
+        return NextResponse.json(
+          {
+            error: `File Excel có tổng số dòng thô quá lớn (${totalRawRowCount} dòng). Vui lòng chia nhỏ file và thử lại.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const formattedRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+        ws,
+        {
+          defval: "",
+          raw: false,
+          range: headerRowIdx,
+        }
+      );
+
+      validSheetCount += 1;
+      let sheetNonEmptyCount = 0;
+      let sheetValidCount = 0;
+      let sheetErrorCount = 0;
+
+      rawRows.forEach((rawRow, idx) => {
+        const rowNum = headerRowIdx + idx + 2; // Đúng số dòng hiển thị trên Excel (1-indexed)
+        const rowRef = formatRowRef(sheetName, rowNum);
+        const fmtRow = formattedRows[idx] ?? {};
+
+        const normalizedRaw = new Map<string, unknown>();
+        const normalizedFmt = new Map<string, unknown>();
+        for (const [k, v] of Object.entries(rawRow)) {
+          const nk = normalizeHeader(k);
+          if (!normalizedRaw.has(nk)) {
+            normalizedRaw.set(nk, v);
+          }
+        }
+        for (const [k, v] of Object.entries(fmtRow)) {
+          const nk = normalizeHeader(k);
+          if (!normalizedFmt.has(nk)) {
+            normalizedFmt.set(nk, v);
+          }
+        }
+
+        const pickPair = (...keys: string[]): { raw: unknown; fmt: unknown } => {
+          for (const k of keys) {
+            const v = normalizedRaw.get(k);
+            if (v !== undefined && v !== null && String(v).trim() !== "") {
+              return { raw: v, fmt: normalizedFmt.get(k) };
+            }
+          }
+          return { raw: "", fmt: "" };
+        };
+
+        const codeCell = pickPair(
+          "mahanghoa",
+          "mathuoc",
+          "mahang",
+          "code",
+          "ma"
+        );
+        const nameCell = pickPair(
+          "tenhanghoa",
+          "tenthuoc",
+          "tenhang",
+          "name",
+          "ten"
+        );
+        const batchCell = pickPair("solo", "lo", "batch", "batchnumber", "lot");
+        const expiryCell = pickPair(
+          "hansudung",
+          "hansudungddmmyyyy",
+          "hsd",
+          "expirydate",
+          "exp"
+        );
+        const qtyCell = pickPair(
+          "soluong",
+          "soluongtonthucte",
+          "soluongnhap",
+          "sl",
+          "quantity",
+          "qty"
+        );
+        const unitCell = pickPair(
+          "donvinhap",
+          "dvt",
+          "donvitinh",
+          "donvi",
+          "unit"
+        );
+        const priceCell = pickPair(
+          "dongia",
+          "dongianhap",
+          "giavonvnd",
+          "giavon",
+          "gianhapvnd",
+          "gianhap",
+          "unitprice",
+          "price"
+        );
+        const discountCell = pickPair(
+          "tongchietkhau",
+          "chietkhau",
+          "ck",
+          "discount",
+          "totaldiscount"
+        );
+        // Nhận diện linh hoạt VAT, VAT%, VAT %, VAT (%) — tất cả đều chuẩn hóa về "vat"
+        const vatCell = pickPair("vat", "vatpercent", "thuevat", "thue");
+
+        const code = parseExcelCodeOrBatch(
+          codeCell.raw,
+          codeCell.fmt
+        ).toUpperCase();
+        const name = String(nameCell.raw ?? "").trim();
+        const batchNumber = parseExcelCodeOrBatch(
+          batchCell.raw,
+          batchCell.fmt
+        ).toUpperCase();
+        const unit = String(unitCell.raw ?? "").trim();
+
+        // Bỏ qua dòng hoàn toàn trống (bao gồm các dòng trống đã format sẵn trong file mẫu)
+        const isCompletelyEmpty =
+          !code &&
+          !name &&
+          !batchNumber &&
+          !String(expiryCell.raw ?? "").trim() &&
+          !String(qtyCell.raw ?? "").trim() &&
+          !unit &&
+          !String(priceCell.raw ?? "").trim() &&
+          !String(discountCell.raw ?? "").trim() &&
+          !String(vatCell.raw ?? "").trim();
+
+        if (isCompletelyEmpty) {
+          return;
+        }
+
+        nonEmptyRowCount += 1;
+        sheetNonEmptyCount += 1;
+        if (nonEmptyRowCount > MAX_EXCEL_ROWS) {
+          return;
+        }
+
+        const expiryDate = parseExcelExpiryDate(expiryCell.raw) ?? "";
+        const quantity = parseInteger(qtyCell.raw);
+        const unitPrice = parseDecimalNumber(priceCell.raw, 0);
+        // Xử lý linh hoạt ký tự đánh dấu không phải số ("X", "Đ", "-", ...) ở cột Tổng chiết khấu -> 0
+        const totalDiscount = parseDiscountAmount(discountCell.raw);
+        const vatPercent = parseVatPercent(vatCell.raw);
+
+        const validated = excelImportRowSchema.safeParse({
+          code,
+          name,
+          batchNumber,
+          expiryDate,
+          quantity,
+          unit,
+          unitPrice,
+          totalDiscount,
+          vatPercent,
+        });
+
+        if (!validated.success) {
+          const firstMsg =
+            validated.error.issues[0]?.message ?? "Dữ liệu dòng không hợp lệ";
+          errors.push(`${rowRef}: ${firstMsg}.`);
+          sheetErrorCount += 1;
+          return;
+        }
+
+        if (
+          receiptType === "IMPORT" &&
+          normalizeExpiryDateUtc(validated.data.expiryDate) < todayExpiry
+        ) {
+          errors.push(
+            `${rowRef}: Không được nhập lô "${validated.data.batchNumber}" đã hết hạn sử dụng (${formatIsoDateToVnDisplay(validated.data.expiryDate)}) vào phiếu nhập hàng mới.`
+          );
+          sheetErrorCount += 1;
+          return;
+        }
+
+        const cost = calculateExcelImportCost({
+          quantity: validated.data.quantity,
+          unitPrice: validated.data.unitPrice,
+          totalDiscount: validated.data.totalDiscount,
+          vatPercent: validated.data.vatPercent,
+        });
+
+        if (cost.effectiveUnitCost > 1_000_000_000) {
+          errors.push(
+            `${rowRef}: Đơn giá vốn sau VAT (${cost.effectiveUnitCost.toLocaleString("vi-VN")} đ) vượt quá giới hạn cho phép.`
+          );
+          sheetErrorCount += 1;
+          return;
+        }
+
+        parsedRows.push({
+          sheetName,
+          rowNum,
+          ...validated.data,
+          subtotalBeforeVat: cost.subtotalBeforeVat,
+          subtotalAfterVat: cost.subtotalAfterVat,
+          effectiveUnitCost: cost.effectiveUnitCost,
+        });
+        sheetValidCount += 1;
+      });
+
+      if (sheetNonEmptyCount > 0) {
+        sheetsSummary.push({
+          sheetName,
+          rowCount: sheetNonEmptyCount,
+          validCount: sheetValidCount,
+          errorCount: sheetErrorCount,
+        });
+      }
+    }
+
+    if (validSheetCount === 0) {
+      return NextResponse.json(
+        {
+          error:
+            'File Excel không có sheet dữ liệu hợp lệ nào (không tìm thấy cột "Tên hàng hóa").',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (nonEmptyRowCount === 0) {
       return NextResponse.json(
         { error: "File Excel không có dòng dữ liệu nào." },
         { status: 400 }
       );
     }
 
-    if (rawRows.length > MAX_RAW_SHEET_ROWS) {
-      return NextResponse.json(
-        {
-          error: `File Excel có quá nhiều dòng (${rawRows.length} dòng). Vui lòng chia nhỏ tối đa ${MAX_EXCEL_ROWS} dòng dữ liệu mỗi lần tải lên.`,
-        },
-        { status: 400 }
-      );
-    }
-
-    // 4. Parse & Validate từng dòng (9 cột chuẩn, tự bỏ qua cột Hoạt chất / Giá bán nếu file cũ vẫn có)
-    const parsedRows: ValidatedExcelRow[] = [];
-    const errors: string[] = [];
-    let nonEmptyRowCount = 0;
-    const todayExpiry = getTodayDateOnlyUtc();
-
-    rawRows.forEach((rawRow, idx) => {
-      const rowNum = idx + 2; // Dòng 1 là tiêu đề
-      const fmtRow = formattedRows[idx] ?? {};
-
-      const normalizedRaw = new Map<string, unknown>();
-      const normalizedFmt = new Map<string, unknown>();
-      for (const [k, v] of Object.entries(rawRow)) {
-        const nk = normalizeHeader(k);
-        if (!normalizedRaw.has(nk)) {
-          normalizedRaw.set(nk, v);
-        }
-      }
-      for (const [k, v] of Object.entries(fmtRow)) {
-        const nk = normalizeHeader(k);
-        if (!normalizedFmt.has(nk)) {
-          normalizedFmt.set(nk, v);
-        }
-      }
-
-      const pickPair = (...keys: string[]): { raw: unknown; fmt: unknown } => {
-        for (const k of keys) {
-          const v = normalizedRaw.get(k);
-          if (v !== undefined && v !== null && String(v).trim() !== "") {
-            return { raw: v, fmt: normalizedFmt.get(k) };
-          }
-        }
-        return { raw: "", fmt: "" };
-      };
-
-      const codeCell = pickPair("mahanghoa", "mathuoc", "mahang", "code", "ma");
-      const nameCell = pickPair(
-        "tenhanghoa",
-        "tenthuoc",
-        "tenhang",
-        "name",
-        "ten"
-      );
-      const batchCell = pickPair("solo", "lo", "batch", "batchnumber", "lot");
-      const expiryCell = pickPair(
-        "hansudung",
-        "hansudungddmmyyyy",
-        "hsd",
-        "expirydate",
-        "exp"
-      );
-      const qtyCell = pickPair(
-        "soluong",
-        "soluongtonthucte",
-        "soluongnhap",
-        "sl",
-        "quantity",
-        "qty"
-      );
-      const unitCell = pickPair(
-        "donvinhap",
-        "dvt",
-        "donvitinh",
-        "donvi",
-        "unit"
-      );
-      const priceCell = pickPair(
-        "dongia",
-        "dongianhap",
-        "giavonvnd",
-        "giavon",
-        "gianhapvnd",
-        "gianhap",
-        "unitprice",
-        "price"
-      );
-      const discountCell = pickPair(
-        "tongchietkhau",
-        "chietkhau",
-        "ck",
-        "discount",
-        "totaldiscount"
-      );
-      // Nhận diện linh hoạt VAT, VAT%, VAT %, VAT (%) — tất cả đều chuẩn hóa về "vat"
-      const vatCell = pickPair("vat", "vatpercent", "thuevat", "thue");
-
-      const code = parseExcelCodeOrBatch(
-        codeCell.raw,
-        codeCell.fmt
-      ).toUpperCase();
-      const name = String(nameCell.raw ?? "").trim();
-      const batchNumber = parseExcelCodeOrBatch(
-        batchCell.raw,
-        batchCell.fmt
-      ).toUpperCase();
-      const unit = String(unitCell.raw ?? "").trim();
-
-      // Bỏ qua dòng hoàn toàn trống (bao gồm 500 dòng trống đã format sẵn trong file mẫu)
-      const isCompletelyEmpty =
-        !code &&
-        !name &&
-        !batchNumber &&
-        !String(expiryCell.raw ?? "").trim() &&
-        !String(qtyCell.raw ?? "").trim() &&
-        !unit &&
-        !String(priceCell.raw ?? "").trim() &&
-        !String(discountCell.raw ?? "").trim() &&
-        !String(vatCell.raw ?? "").trim();
-
-      if (isCompletelyEmpty) {
-        return;
-      }
-
-      nonEmptyRowCount += 1;
-      if (nonEmptyRowCount > MAX_EXCEL_ROWS) {
-        return;
-      }
-
-      const expiryDate = parseExcelExpiryDate(expiryCell.raw) ?? "";
-      const quantity = parseInteger(qtyCell.raw);
-      const unitPrice = parseDecimalNumber(priceCell.raw, 0);
-      const totalDiscount = parseDecimalNumber(discountCell.raw, 0);
-      const vatPercent = parseVatPercent(vatCell.raw);
-
-      const validated = excelImportRowSchema.safeParse({
-        code,
-        name,
-        batchNumber,
-        expiryDate,
-        quantity,
-        unit,
-        unitPrice,
-        totalDiscount,
-        vatPercent,
-      });
-
-      if (!validated.success) {
-        const firstMsg =
-          validated.error.issues[0]?.message ?? "Dữ liệu dòng không hợp lệ";
-        errors.push(`Dòng ${rowNum}: ${firstMsg}.`);
-        return;
-      }
-
-      if (
-        receiptType === "IMPORT" &&
-        normalizeExpiryDateUtc(validated.data.expiryDate) < todayExpiry
-      ) {
-        errors.push(
-          `Dòng ${rowNum}: Không được nhập lô "${validated.data.batchNumber}" đã hết hạn sử dụng (${formatIsoDateToVnDisplay(validated.data.expiryDate)}) vào phiếu nhập hàng mới.`
-        );
-        return;
-      }
-
-      const cost = calculateExcelImportCost({
-        quantity: validated.data.quantity,
-        unitPrice: validated.data.unitPrice,
-        totalDiscount: validated.data.totalDiscount,
-        vatPercent: validated.data.vatPercent,
-      });
-
-      if (cost.effectiveUnitCost > 1_000_000_000) {
-        errors.push(
-          `Dòng ${rowNum}: Đơn giá vốn sau VAT (${cost.effectiveUnitCost.toLocaleString("vi-VN")} đ) vượt quá giới hạn cho phép.`
-        );
-        return;
-      }
-
-      parsedRows.push({
-        rowNum,
-        ...validated.data,
-        subtotalBeforeVat: cost.subtotalBeforeVat,
-        subtotalAfterVat: cost.subtotalAfterVat,
-        effectiveUnitCost: cost.effectiveUnitCost,
-      });
-    });
-
     if (nonEmptyRowCount > MAX_EXCEL_ROWS) {
       return NextResponse.json(
         {
-          error: `File Excel có ${nonEmptyRowCount} dòng dữ liệu, vượt quá giới hạn tối đa ${MAX_EXCEL_ROWS} dòng mỗi lần tải lên. Vui lòng chia nhỏ file.`,
+          error: `File Excel có ${nonEmptyRowCount} dòng dữ liệu trên các sheet, vượt quá giới hạn tối đa ${MAX_EXCEL_ROWS} dòng mỗi lần tải lên. Vui lòng chia nhỏ file.`,
         },
         { status: 400 }
       );
@@ -485,7 +575,10 @@ export async function processExcelImportRequest(
         string,
         { code: string; name: string }
       >();
-      const seenBatchRowByKey = new Map<string, number>();
+      const seenBatchRowByKey = new Map<
+        string,
+        { sheetName: string; rowNum: number }
+      >();
 
       let totalQty = 0;
       let totalValue = 0;
@@ -525,13 +618,16 @@ export async function processExcelImportRequest(
             ? `code:${row.code}`
             : `name:${row.name.toLowerCase()}`;
         const dupKey = `${medIdentity}|${row.batchNumber}|${row.expiryDate}`;
-        const prevRowNum = seenBatchRowByKey.get(dupKey);
-        if (prevRowNum !== undefined) {
+        const prevRef = seenBatchRowByKey.get(dupKey);
+        if (prevRef !== undefined) {
           allErrors.push(
-            `Dòng ${row.rowNum}: Trùng lặp cùng Thuốc, Số lô "${row.batchNumber}" và HSD ${formatIsoDateToVnDisplay(row.expiryDate)} với dòng ${prevRowNum} trong cùng file Excel.`
+            `${formatRowRef(row.sheetName, row.rowNum)}: Trùng lặp cùng Thuốc, Số lô "${row.batchNumber}" và HSD ${formatIsoDateToVnDisplay(row.expiryDate)} với ${formatRowRef(prevRef.sheetName, prevRef.rowNum)} trong cùng file Excel.`
           );
         } else {
-          seenBatchRowByKey.set(dupKey, row.rowNum);
+          seenBatchRowByKey.set(dupKey, {
+            sheetName: row.sheetName,
+            rowNum: row.rowNum,
+          });
         }
 
         totalQty += row.quantity;
@@ -539,6 +635,7 @@ export async function processExcelImportRequest(
 
         if (previewRows.length < MAX_PREVIEW_ROWS) {
           previewRows.push({
+            sheetName: row.sheetName,
             rowNum: row.rowNum,
             code: row.code,
             matchedCode,
@@ -565,7 +662,8 @@ export async function processExcelImportRequest(
         canImport: allErrors.length === 0 && parsedRows.length > 0,
         validRowsCount: parsedRows.length,
         errorCount: allErrors.length,
-        errors: allErrors.slice(0, 30),
+        errors: allErrors.slice(0, 50),
+        sheetsSummary,
         newMedicines: Array.from(newMedicinesMap.values()),
         restoredMedicines: Array.from(restoredMedicinesMap.values()),
         totalQty,
@@ -591,7 +689,7 @@ export async function processExcelImportRequest(
       return NextResponse.json(
         {
           error: `File Excel có ${errors.length} dòng lỗi. Vui lòng sửa lại rồi tải lên:`,
-          details: errors.slice(0, 15),
+          details: errors.slice(0, 30),
         },
         { status: 400 }
       );
@@ -641,7 +739,10 @@ export async function processExcelImportRequest(
         }
 
         const txValidationErrors: string[] = [];
-        const seenBatchRowByKey = new Map<string, number>();
+        const seenBatchRowByKey = new Map<
+          string,
+          { sheetName: string; rowNum: number }
+        >();
 
         for (const row of parsedRows) {
           const matched =
@@ -654,13 +755,16 @@ export async function processExcelImportRequest(
               ? `code:${row.code}`
               : `name:${row.name.toLowerCase()}`;
           const dupKey = `${medIdentity}|${row.batchNumber}|${row.expiryDate}`;
-          const prevRowNum = seenBatchRowByKey.get(dupKey);
-          if (prevRowNum !== undefined) {
+          const prevRef = seenBatchRowByKey.get(dupKey);
+          if (prevRef !== undefined) {
             txValidationErrors.push(
-              `Dòng ${row.rowNum}: Trùng lặp cùng Thuốc, Số lô "${row.batchNumber}" và HSD ${formatIsoDateToVnDisplay(row.expiryDate)} với dòng ${prevRowNum} trong cùng file Excel. Vui lòng gộp số lượng lại.`
+              `${formatRowRef(row.sheetName, row.rowNum)}: Trùng lặp cùng Thuốc, Số lô "${row.batchNumber}" và HSD ${formatIsoDateToVnDisplay(row.expiryDate)} với ${formatRowRef(prevRef.sheetName, prevRef.rowNum)} trong cùng file Excel. Vui lòng gộp số lượng lại.`
             );
           } else {
-            seenBatchRowByKey.set(dupKey, row.rowNum);
+            seenBatchRowByKey.set(dupKey, {
+              sheetName: row.sheetName,
+              rowNum: row.rowNum,
+            });
           }
         }
 
@@ -779,12 +883,13 @@ export async function processExcelImportRequest(
         return {
           receipt,
           importedRows: itemsToImport.length,
+          sheetsSummary,
           createdMedicinesCount,
           restoredMedicinesCount: restoredCodes.length,
           restoredCodes,
         };
       },
-      { timeout: 30000, maxWait: 10000 }
+      { timeout: 60000, maxWait: 10000 }
     );
 
     return NextResponse.json(result, { status: 201 });
@@ -793,7 +898,7 @@ export async function processExcelImportRequest(
       return NextResponse.json(
         {
           error: error.message,
-          details: error.details.slice(0, 15),
+          details: error.details.slice(0, 30),
         },
         { status: 400 }
       );

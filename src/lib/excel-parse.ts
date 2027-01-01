@@ -16,6 +16,16 @@ export const EXCEL_IMPORT_TEMPLATE_HEADERS = [
 export const EXCEL_EXPIRY_FORMAT_NOTE =
   "Hạn sử dụng hỗ trợ: dd/mm/yyyy, dd/mm/yy, mm/yyyy, mm/yy";
 
+export const EXCEL_NAME_HEADER_KEYS = new Set([
+  "tenhanghoa",
+  "tenthuoc",
+  "tenhang",
+  "name",
+  "ten",
+]);
+
+const IGNORED_SHEET_KEYWORDS = ["huongdan", "guide", "note", "info"];
+
 export function normalizeHeader(h: string): string {
   return h
     .toLowerCase()
@@ -23,6 +33,52 @@ export function normalizeHeader(h: string): string {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/đ/g, "d")
     .replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Kiểm tra tên sheet hướng dẫn / ghi chú cần tự động bỏ qua khi quét nhiều sheet
+ * (VD: "Hướng dẫn", "HuongDan", "Guide", "Note", "Info").
+ */
+export function isIgnoredExcelSheetName(sheetName: string): boolean {
+  const normalized = normalizeHeader(sheetName);
+  if (!normalized) return true;
+  return IGNORED_SHEET_KEYWORDS.some((kw) => normalized.includes(kw));
+}
+
+/**
+ * Kiểm tra sheet có dòng tiêu đề hợp lệ hay không (tìm thấy cột `Tên hàng hóa` hoặc bí danh hợp lệ).
+ */
+export function hasValidImportSheetHeaders(headerKeys: string[]): boolean {
+  return headerKeys.some((k) => EXCEL_NAME_HEADER_KEYS.has(normalizeHeader(k)));
+}
+
+/**
+ * Tìm chỉ số dòng tiêu đề (0-indexed) trong `maxScanRows` dòng đầu tiên của sheet.
+ * Trả về `-1` nếu sheet rỗng hoặc không tìm thấy cột `Tên hàng hóa`.
+ */
+export function findImportHeaderRowIndex(
+  ws: XLSX.WorkSheet,
+  maxScanRows = 5
+): number {
+  const ref = ws["!ref"];
+  if (!ref) return -1;
+  const range = XLSX.utils.decode_range(ref);
+  const lastScanRow = Math.min(range.e.r, range.s.r + maxScanRows - 1);
+
+  for (let r = range.s.r; r <= lastScanRow; r++) {
+    const rowHeaders: string[] = [];
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell = ws[XLSX.utils.encode_cell({ r, c })];
+      if (cell && cell.v !== undefined && cell.v !== null) {
+        rowHeaders.push(String(cell.v));
+      }
+    }
+    if (hasValidImportSheetHeaders(rowHeaders)) {
+      return r;
+    }
+  }
+
+  return -1;
 }
 
 /** Ngày cuối cùng của tháng `month` (1-12) trong năm `year` (tự động xử lý năm nhuận) */
@@ -306,6 +362,37 @@ export function parseDecimalNumber(raw: unknown, fallback = NaN): number {
   }
 
   return fallback;
+}
+
+/**
+ * Parse cột Tổng chiết khấu từ ô Excel:
+ * - Số hợp lệ (nguyên/thập phân/có dấu phân cách hàng nghìn) -> giá trị số tương ứng.
+ * - Ô trống hoặc chỉ chứa ký tự đánh dấu không phải số (VD: "X", "x", "Đ", "đ", "-", "—", "N/A", "Không"...) -> 0.
+ */
+export function parseDiscountAmount(raw: unknown): number {
+  if (raw === null || raw === undefined || raw === "") return 0;
+  if (typeof raw === "boolean") return 0;
+
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : NaN;
+  }
+
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return 0;
+
+    const parsed = parseDecimalNumber(trimmed, 0);
+    if (!Number.isNaN(parsed)) return parsed;
+
+    // Nếu ô chỉ chứa ký tự chữ / ký hiệu đánh dấu (không có chữ số nào) -> coi là 0
+    if (!/\d/.test(trimmed)) {
+      return 0;
+    }
+
+    return NaN;
+  }
+
+  return 0;
 }
 
 /**

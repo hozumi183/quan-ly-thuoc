@@ -5,9 +5,13 @@ import {
   calculateExcelImportCost,
   EXCEL_EXPIRY_FORMAT_NOTE,
   EXCEL_IMPORT_TEMPLATE_HEADERS,
+  findImportHeaderRowIndex,
   formatIsoDateToVnDisplay,
+  hasValidImportSheetHeaders,
+  isIgnoredExcelSheetName,
   normalizeHeader,
   parseDecimalNumber,
+  parseDiscountAmount,
   parseExcelCodeOrBatch,
   parseExcelExpiryDate,
   parseExcelExpiryDateToUtc,
@@ -212,6 +216,63 @@ test("buildImportExcelTemplateBuffer produces exact 9-column template with guide
   });
   const guideText = guideAoa.flat().join(" ");
   assert.ok(guideText.includes(EXCEL_EXPIRY_FORMAT_NOTE));
+});
+
+// 6. Multi-sheet & discount marker tests
+test("isIgnoredExcelSheetName skips guide/note/info sheets and keeps data sheets", () => {
+  assert.equal(isIgnoredExcelSheetName("Hướng dẫn"), true);
+  assert.equal(isIgnoredExcelSheetName("HuongDan"), true);
+  assert.equal(isIgnoredExcelSheetName("Huong dan su dung"), true);
+  assert.equal(isIgnoredExcelSheetName("Guide"), true);
+  assert.equal(isIgnoredExcelSheetName("Notes"), true);
+  assert.equal(isIgnoredExcelSheetName("Info"), true);
+  assert.equal(isIgnoredExcelSheetName("Tho"), false);
+  assert.equal(isIgnoredExcelSheetName("Linh"), false);
+  assert.equal(isIgnoredExcelSheetName("Tien"), false);
+  assert.equal(isIgnoredExcelSheetName("Bo"), false);
+});
+
+test("findImportHeaderRowIndex detects header row and rejects non-data sheets", () => {
+  const wsRow1 = XLSX.utils.aoa_to_sheet([
+    ["Mã hàng hóa", "Tên hàng hóa", "Số lô"],
+    ["TH001", "Hapacol", "001"],
+  ]);
+  assert.equal(findImportHeaderRowIndex(wsRow1), 0);
+
+  const wsRow2 = XLSX.utils.aoa_to_sheet([
+    ["BẢNG KIỂM KÊ - LINH"],
+    ["Mã hàng hóa", "Tên hàng hóa", "Số lô"],
+    ["", "Panadol", "002"],
+  ]);
+  assert.equal(findImportHeaderRowIndex(wsRow2), 1);
+
+  const wsNoHeader = XLSX.utils.aoa_to_sheet([
+    ["STT", "Ghi chú", "Người kiểm"],
+    [1, "Đã kiểm", "Tho"],
+  ]);
+  assert.equal(findImportHeaderRowIndex(wsNoHeader), -1);
+  assert.equal(hasValidImportSheetHeaders(["STT", "Ghi chú"]), false);
+  assert.equal(hasValidImportSheetHeaders(["Mã hàng hóa", "Tên hàng hóa"]), true);
+});
+
+test("parseDiscountAmount treats non-numeric markers (X, Đ, -) as 0 and parses numbers", () => {
+  assert.equal(parseDiscountAmount(""), 0);
+  assert.equal(parseDiscountAmount(null), 0);
+  assert.equal(parseDiscountAmount(undefined), 0);
+  assert.equal(parseDiscountAmount("X"), 0);
+  assert.equal(parseDiscountAmount("x"), 0);
+  assert.equal(parseDiscountAmount(" Đ "), 0);
+  assert.equal(parseDiscountAmount("đ"), 0);
+  assert.equal(parseDiscountAmount("-"), 0);
+  assert.equal(parseDiscountAmount("—"), 0);
+  assert.equal(parseDiscountAmount("--"), 0);
+  assert.equal(parseDiscountAmount("Không"), 0);
+  assert.equal(parseDiscountAmount("N/A"), 0);
+  assert.equal(parseDiscountAmount(50000), 50000);
+  assert.equal(parseDiscountAmount("50.000"), 50000);
+  assert.equal(parseDiscountAmount("1.250.000,50"), 1250000.5);
+  assert.equal(parseDiscountAmount("-5000"), -5000);
+  assert.ok(Number.isNaN(parseDiscountAmount("50a00")));
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);

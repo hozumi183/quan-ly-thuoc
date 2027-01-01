@@ -9,6 +9,7 @@ import {
   Download,
   FileSpreadsheet,
   Info,
+  Layers,
   Upload,
 } from "lucide-react";
 import type { ExcelImportPreviewDTO } from "@/lib/services/excel-import-service";
@@ -288,7 +289,8 @@ export function ExcelImportCard({
               <span className="font-medium">Đơn giá</span>,{" "}
               <span className="font-medium">Tổng chiết khấu</span>,{" "}
               <span className="font-medium">VAT %</span>. Không yêu cầu cột Hoạt
-              chất &amp; Giá bán.
+              chất &amp; Giá bán. Hỗ trợ tự động đọc tất cả các sheet dữ liệu
+              trong cùng 1 file Excel.
             </p>
           </div>
         </CardContent>
@@ -393,6 +395,20 @@ export function ExcelImportCard({
                 </div>
               </div>
 
+              {excelPreview.sheetsSummary.length > 0 && (
+                <div className="rounded-md border border-border bg-muted/30 px-3 py-2 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                    <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
+                    Đã đọc {excelPreview.sheetsSummary.length} sheet:
+                  </span>
+                  <span className="text-muted-foreground">
+                    {excelPreview.sheetsSummary
+                      .map((s) => `${s.sheetName} (${s.rowCount})`)
+                      .join(", ")}
+                  </span>
+                </div>
+              )}
+
               {excelPreview.errors.length > 0 && (
                 <div className="rounded-md border border-red-200 bg-red-50 p-3 text-red-700 space-y-1">
                   <p className="font-semibold flex items-center gap-1.5">
@@ -462,7 +478,9 @@ export function ExcelImportCard({
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead className="w-[54px]">Dòng</TableHead>
+                          <TableHead className="whitespace-nowrap">
+                            Sheet / Dòng
+                          </TableHead>
                           <TableHead className="min-w-[200px]">
                             Mã / Tên hàng hóa
                           </TableHead>
@@ -494,9 +512,20 @@ export function ExcelImportCard({
                       </TableHeader>
                       <TableBody>
                         {excelPreview.previewRows.map((row) => (
-                          <TableRow key={row.rowNum}>
-                            <TableCell className="text-muted-foreground whitespace-nowrap">
-                              #{row.rowNum}
+                          <TableRow key={`${row.sheetName}-${row.rowNum}`}>
+                            <TableCell className="whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <Badge
+                                  variant="secondary"
+                                  className="text-[10px] px-1.5 py-0 font-medium max-w-[96px] truncate"
+                                  title={row.sheetName}
+                                >
+                                  {row.sheetName}
+                                </Badge>
+                                <span className="text-muted-foreground font-mono text-[11px]">
+                                  #{row.rowNum}
+                                </span>
+                              </div>
                             </TableCell>
                             <TableCell>
                               <div className="flex items-center gap-1.5 flex-wrap">
